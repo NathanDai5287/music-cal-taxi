@@ -9,42 +9,58 @@ from __future__ import annotations
 from urllib.parse import urlparse
 
 # (service, host suffix). A link matches when its host equals the suffix or sits
-# underneath it (any subdomain). Country TLDs for Deezer/Qobuz etc. are covered
-# by the bare-domain suffix, so "deezer.fr" matches the "deezer." rule below.
+# underneath it (any subdomain). Overly broad root domains (apple.com, amazon.com,
+# yandex.ru) are narrowed to their music hosts so direct file links on e.g.
+# disk.yandex.ru or generic web pages are not hijacked.
 _HOST_RULES: list[tuple[str, str]] = [
     ("spotify", "spotify.com"),
-    ("applemusic", "apple.com"),
-    ("amazon", "amazon.com"),
-    ("amazon", "amazon.co.uk"),
-    ("amazon", "amazon.de"),
-    ("amazon", "amazon.ca"),
-    ("amazon", "amazon.fr"),
-    ("amazon", "amazon.it"),
-    ("amazon", "amazon.es"),
-    ("amazon", "amazon.nl"),
-    ("amazon", "amazon.se"),
-    ("amazon", "amazon.pl"),
-    ("amazon", "amazon.co.jp"),
-    ("amazon", "amazon.com.au"),
-    ("amazon", "amazon.in"),
-    ("amazon", "amzn.to"),
+    ("spotify", "spotify.link"),
+    ("spotify", "spoti.fi"),
+    ("applemusic", "music.apple.com"),
+    ("applemusic", "itunes.apple.com"),
+    ("applemusic", "apple.co"),
+    ("amazon", "music.amazon.com"),
+    ("amazon", "music.amazon.co.uk"),
+    ("amazon", "music.amazon.de"),
+    ("amazon", "music.amazon.ca"),
+    ("amazon", "music.amazon.fr"),
+    ("amazon", "music.amazon.it"),
+    ("amazon", "music.amazon.es"),
+    ("amazon", "music.amazon.nl"),
+    ("amazon", "music.amazon.se"),
+    ("amazon", "music.amazon.pl"),
+    ("amazon", "music.amazon.co.jp"),
+    ("amazon", "music.amazon.com.au"),
+    ("amazon", "music.amazon.in"),
+    ("amazon", "music.amazon.com.br"),
+    ("amazon", "music.amazon.com.mx"),
     ("amazon", "amazonmusic.com"),
     ("soundcloud", "soundcloud.com"),
+    ("soundcloud", "snd.sc"),
     ("qobuz", "qobuz.com"),
     ("deezer", "deezer.com"),
+    ("deezer", "deezer.page.link"),
+    ("deezer", "dzr.page.link"),
     ("tidal", "tidal.com"),
+    ("tidal", "tdl.sh"),
     ("napster", "napster.com"),
     ("beatport", "beatport.com"),
     ("kkbox", "kkbox.com"),
     ("audius", "audius.co"),
     ("audiomack", "audiomack.com"),
-    ("yandex", "yandex.ru"),
+    ("yandex", "music.yandex.ru"),
+    ("yandex", "music.yandex.com"),
     ("pandora", "pandora.com"),
 ]
 
+_DEEZER_COUNTRIES = ("fr", "de", "es", "it", "ru", "nl", "pl", "se", "br", "pt", "co.uk")
+
 
 def _host(url: str) -> str:
-    host = (urlparse(url).hostname or "").lower()
+    u = urlparse(url)
+    if (u.scheme or "").lower() not in ("http", "https"):
+        return ""
+    host = (u.hostname or "").lower().rstrip(".")
     return host[4:] if host.startswith("www.") else host
 
 
@@ -56,10 +72,8 @@ def match(url: str) -> str | None:
     for service, suffix in _HOST_RULES:
         if host == suffix or host.endswith("." + suffix):
             return service
-    # Deezer and Apple use bare country domains (deezer.fr, itunes.apple.com).
-    if host.endswith(".apple.com") or host == "itunes.apple.com":
-        return "applemusic"
-    for country in ("fr", "de", "es", "it", "ru", "nl", "pl", "se", "br", "pt"):
-        if host == f"deezer.{country}":
+    for country in _DEEZER_COUNTRIES:
+        dom = f"deezer.{country}"
+        if host == dom or host.endswith("." + dom):
             return "deezer"
     return None

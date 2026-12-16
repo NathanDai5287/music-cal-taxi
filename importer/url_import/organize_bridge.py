@@ -6,13 +6,17 @@ result is byte-identical to dropping the same files by hand.
 """
 from __future__ import annotations
 
-import os
+from typing import Callable
 
 import organize
 from . import metadata
 
 
-def ingest(workdir: str, library: str) -> list[dict]:
+def ingest(
+    workdir: str,
+    library: str,
+    on_stage: Callable[[str], None] | None = None,
+) -> list[dict]:
     """Organize every audio file under workdir into the library.
 
     Returns one row per release: {folder, tracks, title, artist, isrc}.
@@ -20,12 +24,16 @@ def ingest(workdir: str, library: str) -> list[dict]:
     releases = organize.scan(workdir)
     if not releases:
         raise ValueError("no audio files found to import")
+
+    # Read metadata BEFORE organize.apply() moves source files out of workdir.
+    metas = [metadata.read(r.tracks[0].src) if r.tracks else {} for r in releases]
     moves = organize.plan(releases)
+    if on_stage:
+        on_stage("organizing")
     organize.apply(moves, library)
+
     rows = []
-    for r in releases:
-        first = r.tracks[0].src if r.tracks else None
-        meta = metadata.read(first) if first else {}
+    for r, meta in zip(releases, metas):
         rows.append({
             "folder": r.folder,
             "tracks": len(r.tracks),
@@ -34,11 +42,3 @@ def ingest(workdir: str, library: str) -> list[dict]:
             "isrc": meta.get("isrc") or "",
         })
     return rows
-
-
-def first_audio(workdir: str) -> str | None:
-    for dp, _, files in os.walk(workdir):
-        for f in sorted(files):
-            if os.path.splitext(f)[1].lower() in organize.AUDIO_EXT:
-                return os.path.join(dp, f)
-    return None

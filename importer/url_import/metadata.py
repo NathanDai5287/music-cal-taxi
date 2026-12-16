@@ -26,14 +26,9 @@ def read(path: str) -> dict:
     except Exception:
         tags = None
     tags = tags or {}
-    isrc = _first(tags, "isrc")
-    if not isrc:
-        for v in (tags.get("isrc") or []):
-            isrc = str(v).strip()
-            break
     return {
         "title": _first(tags, "title") or os.path.splitext(os.path.basename(path))[0],
         "album": _first(tags, "album"),
         "artist": _first(tags, "albumartist") or _first(tags, "artist"),
-        "isrc": isrc,
+        "isrc": _first(tags, "isrc"),
     }

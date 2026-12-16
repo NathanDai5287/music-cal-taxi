@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
-import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -19,7 +19,6 @@ import sys
 import tarfile
 import time
 import uuid
-import zipfile
 
 import aiohttp
 from aiohttp import web
@@ -27,6 +26,7 @@ from aiohttp import web
 import library
 import organize
 import url_import.api as url_api
+from url_import import archive as url_archive
 from url_import import jobs as url_jobs
 from url_import import navidrome
 
@@ -56,18 +56,25 @@ STATE = os.path.join(BUFFER, "state.json")
 
 
 def save_state() -> None:
+    """Persist drops to disk, stripping Subsonic credentials."""
     tmp = STATE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(drops, f)
+    safe = {k: public(v) for k, v in drops.items()}
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(safe, f)
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
     os.replace(tmp, STATE)
 
 
 def load_state() -> None:
     if not os.path.exists(STATE):
         return
-    with open(STATE) as f:
+    with open(STATE, encoding="utf-8") as f:
         drops.update(json.load(f))
     for d in list(drops.values()):
+        d.setdefault("creds", {})
         if d["status"] == "processing":  # crashed mid-batch: redo it (moves are idempotent)
             d["status"] = "queued"
         elif d["status"] == "scanning":  # files are already in the library
@@ -92,8 +99,22 @@ def public(d: dict) -> dict:
 
 # ---------- auth ----------
 
+def _is_trusted_proxy(remote: str | None) -> bool:
+    if not remote:
+        return False
+    try:
+        addr = ipaddress.ip_address(remote)
+    except ValueError:
+        return False
+    return addr.is_loopback or addr.is_private
+
+
 def client_ip(req: web.Request) -> str:
-    return req.headers.get("CF-Connecting-IP") or req.remote or "?"
+    if _is_trusted_proxy(req.remote):
+        cf = req.headers.get("CF-Connecting-IP")
+        if cf:
+            return cf.strip()
+    return req.remote or "?"
 
 
 def session_of(req: web.Request) -> dict | None:
@@ -111,7 +132,11 @@ async def guard(req: web.Request, handler):
             raise web.HTTPUnauthorized(text="login required")
         if req.method != "GET" and req.headers.get("X-Importer") != "1":
             raise web.HTTPForbidden(text="missing X-Importer header")  # CSRF guard
-    return await handler(req)
+    resp = await handler(req)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    return resp
 
 
 async def login(req: web.Request) -> web.Response:
@@ -240,13 +265,19 @@ async def cancel_drop(req: web.Request) -> web.Response:
     return web.json_response({})
 
 
-def status_payload() -> dict:
+def status_payload(user: str | None = None) -> dict:
     items = sorted(drops.values(), key=lambda d: d["created"], reverse=True)[:50]
-    return {"drops": [public(d) for d in items], "batch_quiet_s": BATCH_QUIET_S, "now": time.time()}
+    return {
+        "drops": [public(d) for d in items],
+        "jobs": URL_STORE.recent(user=user),
+        "batch_quiet_s": BATCH_QUIET_S,
+        "now": time.time(),
+    }
 
 
 async def status(req: web.Request) -> web.Response:
-    return web.json_response(status_payload())
+    s = session_of(req)
+    return web.json_response(status_payload(user=s["user"] if s else None))
 
 
 # ---------- library: browse, soft-delete, restore ----------
@@ -370,28 +401,8 @@ async def library_purge(req: web.Request) -> web.Response:
 # ---------- batch worker ----------
 
 def expand_zips(root: str) -> None:
-    """Unpack every .zip in the drop (nested zips too) next to where it was."""
-    for _ in range(3):  # zips inside zips, bounded
-        found = False
-        for dp, _, files in os.walk(root):
-            for f in files:
-                if not f.lower().endswith(".zip"):
-                    continue
-                found = True
-                z = os.path.join(dp, f)
-                dest = os.path.join(dp, os.path.splitext(f)[0])
-                with zipfile.ZipFile(z) as zf:
-                    total = sum(i.file_size for i in zf.infolist())
-                    if total > MAX_DROP or total > shutil.disk_usage(BUFFER).free * 0.9:
-                        raise ValueError(f"{f} unpacks to {total / 1e9:.1f} GB, too large")
-                    for i in zf.infolist():
-                        # zipfile strips ../ and absolute paths; also skip macOS junk
-                        if i.filename.startswith("__MACOSX/") or i.filename.endswith(".DS_Store"):
-                            continue
-                        zf.extract(i, dest)
-                os.remove(z)
-        if not found:
-            return
+    """Safely unpack every .zip in the drop (nested zips too) next to where it was."""
+    url_archive.expand_nested(root, max_depth=3, budget=url_archive.Budget(max_total=MAX_DROP))
 
 
 def import_drop(d: dict) -> list[dict]:
@@ -512,11 +523,11 @@ async def batch_worker() -> None:
         if not batch:
             continue
         log.info("batch of %d drops", len(batch))
+        ok = []
         async with work_lock:  # never file imports while a delete/restore is moving files
             for d in batch:
                 d["status"] = "processing"
             save_state()
-            ok = []
             for d in batch:
                 try:
                     d["releases"] = await asyncio.to_thread(import_drop, d)
@@ -530,14 +541,17 @@ async def batch_worker() -> None:
                 for d in ok:
                     d["status"] = "scanning"
                 save_state()
-                err = await scan_library(ok[-1]["creds"])
-                for d in ok:
-                    d["status"], d["error"], d["finished"] = "done", err, time.time()
-                save_state()
+        # Release work_lock before awaiting the slow Navidrome rescan so
+        # library browsing, deletes, and URL imports are not stalled.
+        if ok:
+            err = await scan_library(ok[-1].get("creds") or {})
+            for d in ok:
+                d["status"], d["error"], d["finished"] = "done", err, time.time()
+            save_state()
 
 
 async def janitor() -> None:
-    """Drop abandoned uploads, old finished entries, and expired trash."""
+    """Drop abandoned uploads, old finished entries, stale login attempts, and expired trash."""
     while True:
         await asyncio.sleep(600)
         now = time.time()
@@ -551,6 +565,13 @@ async def janitor() -> None:
         for sid, s in list(sessions.items()):
             if s["expires"] < now:
                 sessions.pop(sid)
+        for ip, times in list(login_attempts.items()):
+            fresh = [t for t in times if now - t < 300]
+            if fresh:
+                login_attempts[ip] = fresh
+            else:
+                login_attempts.pop(ip, None)
+        URL_STORE.prune()
         save_state()
         try:
             stale = await asyncio.to_thread(library.expired, TRASH, TRASH_DAYS)
@@ -583,10 +604,23 @@ async def index(req: web.Request) -> web.Response:
     """The page, with the session and import list baked in so the browser can
     draw the finished screen from this one response."""
     s = session_of(req)
-    boot = {"user": s["user"] if s else None, "status": status_payload() if s else None, "t": time.time()}
+    boot = {
+        "user": s["user"] if s else None,
+        "status": status_payload(user=s["user"]) if s else None,
+        "t": time.time(),
+    }
     js = json.dumps(boot).replace("<", chr(92) + "u003c")  # a name like "</script>" can't end the tag early
     html = PAGE.replace("<!--BOOT-->", f"<script>window.BOOT={js}</script>", 1).encode()
-    headers = {"Cache-Control": "no-store", "Content-Type": "text/html; charset=utf-8", "Vary": "Accept-Encoding"}
+    headers = {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/html; charset=utf-8",
+        "Vary": "Accept-Encoding",
+        "Content-Security-Policy": (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            "font-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+        ),
+    }
     if "gzip" in req.headers.get("Accept-Encoding", ""):
         html = gzip.compress(html, 6)
         headers["Content-Encoding"] = "gzip"
@@ -616,10 +650,21 @@ URL_STORE = url_jobs.Store(URL_ENV)
 async def on_start(app: web.Application) -> None:
     os.makedirs(os.path.join(BUFFER, "work"), exist_ok=True)
     load_state()
-    app["tasks"] = [asyncio.create_task(batch_worker()), asyncio.create_task(janitor()),
-                    url_jobs.worker_task(URL_ENV, URL_STORE)]
+    app["tasks"] = [
+        asyncio.create_task(batch_worker()),
+        asyncio.create_task(janitor()),
+        *url_jobs.worker_tasks(URL_ENV, URL_STORE),
+    ]
     if any(d["status"] == "queued" for d in drops.values()):
         wake.set()
+
+
+async def on_cleanup(app: web.Application) -> None:
+    tasks = app.get("tasks") or []
+    for t in tasks:
+        t.cancel()
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def make_app() -> web.Application:
@@ -646,6 +691,7 @@ def make_app() -> web.Application:
     ])
     url_api.register(app, URL_ENV, URL_STORE, session_of)
     app.on_startup.append(on_start)
+    app.on_cleanup.append(on_cleanup)
     return app
 
 
