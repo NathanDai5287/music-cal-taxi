@@ -1,0 +1,4 @@
+__pycache__/
+*.py[cod]
+riper/node_modules/
+tests/

@@ -27,6 +27,10 @@ services:
     build: ./importer
     container_name: navidrome-importer
     restart: unless-stopped
+    init: true
+    shm_size: "1gb"
+    security_opt:
+      - no-new-privileges:true
     depends_on: [navidrome]
     ports:
       - "127.0.0.1:4534:4534"   # tunnel routes music.cal.taxi/import* here
@@ -34,8 +38,15 @@ services:
       NAVIDROME_URL: http://navidrome:4533
       BATCH_QUIET_S: "20"
       TRASH_DAYS: "3"
+      # The ripper (a Node browser process for streaming-service links) runs in
+      # this container under Xvfb and listens on loopback. Its warm browser
+      # profile persists in the buffer volume so the one-time bot check stays
+      # passed across restarts.
+      RIPPER_PORT: "4535"
+      RIPPER_PROFILE: /buffer/riper-profile
+      RIPPER_WORK_ROOT: /buffer/url
     volumes:
-      - importer-buffer:/buffer         # upload buffer (WSL volume, fast)
+      - importer-buffer:/buffer         # upload buffer + ripper browser profile (WSL volume, fast)
       - F:/Nathan/Music:/music          # read-write: the importer files releases here
       - F:/Nathan/Music-trash:/trash    # read-write: removed albums wait here, then are purged
 

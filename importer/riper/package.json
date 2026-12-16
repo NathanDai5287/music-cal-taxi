@@ -1,0 +1,13 @@
+{
+  "name": "music-riper",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Drives doubledouble.top in a real browser to fetch lossless audio for a music-service link.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "patchright": "^1.66.0"
+  }
+}

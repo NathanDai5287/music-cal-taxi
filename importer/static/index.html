@@ -74,6 +74,15 @@ h1{font-size:44px;line-height:1.05;font-weight:700;letter-spacing:-.02em;margin:
 .btn:disabled{opacity:.5;cursor:default}
 .notice{color:var(--bad);margin:14px 0 0;min-height:1.5em}
 
+/* ---- link import ---- */
+.linkbox{margin-top:20px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.linkbox h2{font-size:17px;font-weight:600;margin:0 0 4px;letter-spacing:-.01em}
+.linkbox .hint{color:var(--muted);font-size:14px;margin:0 0 12px}
+.linkform{display:flex;gap:10px;flex-wrap:wrap}
+.linkform input{flex:1;min-width:220px;padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;font-size:15px}
+.linkform input:focus{outline:none;border-color:var(--label)}
+.badge{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--label);border:1px solid var(--line);border-radius:5px;padding:1px 6px;margin-left:8px;vertical-align:2px}
+
 /* ---- queue ---- */
 .queue{margin-top:44px}
 .queue h3{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 6px}
@@ -220,6 +229,15 @@ body{overflow-x:hidden}
     <input id="pickzip" type="file" accept=".zip,application/zip" multiple hidden>
     <p class="notice" id="uerr" role="alert"></p>
 
+    <section class="linkbox" aria-label="Import from a link">
+      <h2>Or paste a link</h2>
+      <p class="hint">A streaming link (Spotify, Apple Music, Amazon, Tidal, Qobuz, SoundCloud, …), a direct audio file, a .zip, or a page that lists files.</p>
+      <form id="linkform" class="linkform">
+        <input id="linkurl" type="url" inputmode="url" placeholder="https://" autocomplete="off" spellcheck="false" aria-label="Link to import">
+        <button class="btn primary" id="linkbtn" type="submit">Add link</button>
+      </form>
+    </section>
+
     <section class="queue">
       <h3>Recent imports</h3>
       <ul class="items" id="list" aria-live="polite"></ul>
@@ -274,6 +292,9 @@ function show(user, haveStatus) {
   $("uname").textContent = user || "";
   if (!user) {   // a different account may sign in next: don't reuse anything of theirs
     clearTimeout(timer);
+    closeJobEvents();
+    state = {drops: [], jobs: [], now: Date.now() / 1000, batch_quiet_s: 20};
+    $("list").innerHTML = ""; $("uerr").textContent = "";
     libLoaded = false; openAlbum = null; trackCache.clear();
     libData = {albums: [], trash: [], trash_days: 3};
     $("q").value = ""; $("albums").innerHTML = ""; $("trash").innerHTML = "";
@@ -282,7 +303,11 @@ function show(user, haveStatus) {
     setTab("add");
     return;
   }
-  if (haveStatus) { render(); clearTimeout(timer); timer = setTimeout(poll, 2000); }
+  if (haveStatus) {
+    render();
+    for (const j of (state.jobs || [])) if (!TERMINAL_JOB.has(j.status)) openJobEvent(j.id);
+    clearTimeout(timer); timer = setTimeout(poll, 2000);
+  }
   else poll();
 }
 
@@ -412,9 +437,11 @@ $("pick").onchange = e => { const fs = [...e.target.files]; e.target.value = "";
   if (fs.length) handle(async () => fs.map(f => ({path: f.webkitRelativePath || f.name, file: f})), (fs[0].webkitRelativePath || fs[0].name).split("/")[0]); };
 
 // ---- status ----
-let state = {drops: [], now: Date.now() / 1000, batch_quiet_s: 20}, timer;
+const TERMINAL_JOB = new Set(["done", "failed", "canceled"]);
+let state = {drops: [], jobs: [], now: Date.now() / 1000, batch_quiet_s: 20}, timer;
+let urlEvents = {};                        // job id -> {es, retryTimer, attempts}
 const size = n => n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
-const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
 
 function describe(d) {
   const l = local[d.id]; const sent = l ? l.sent : d.received;
@@ -437,13 +464,30 @@ function render() {
   for (const name of reading.values())
     rows.push(`<li class="item busy"><div class="record spin" aria-hidden="true"></div><div><div class="title">${esc(name)}</div>
       <div class="state">Reading files</div><div class="bar indeterminate"><i></i></div></div><span></span></li>`);
-  for (const d of state.drops) {
+  for (const d of (state.drops || [])) {
     const s = describe(d);
     const bar = s.bar === undefined ? "" : s.bar < 0 ? `<div class="bar indeterminate"><i></i></div>` : `<div class="bar"><i style="width:${s.bar}%"></i></div>`;
-    const albums = (d.releases || []).length ? `<ul class="albums">${d.releases.map(r => `<li>${esc(r.folder)}<small>${r.tracks} track${r.tracks === 1 ? "" : "s"}</small></li>`).join("")}</ul>` : "";
+    const albums = (d.releases || []).length ? `<ul class="albums">${d.releases.map(r => `<li>${esc(r.folder)}<small>${esc(r.tracks)} track${r.tracks === 1 ? "" : "s"}</small></li>`).join("")}</ul>` : "";
     rows.push(`<li class="item ${s.cls}"><div class="record${s.cls === "busy" ? " spin" : ""}" aria-hidden="true"></div>
       <div><div class="title">${esc(d.name)}</div><div class="state${s.ok ? " ok" : ""}${s.bad ? " bad" : ""}">${esc(s.text)}</div>${bar}${albums}</div>
-      ${s.cancel ? `<button class="btn" data-cancel="${d.id}">${s.cancel}</button>` : "<span></span>"}</li>`);
+      ${s.cancel ? `<button class="btn" data-cancel="${esc(d.id)}">${esc(s.cancel)}</button>` : "<span></span>"}</li>`);
+  }
+  for (const j of (state.jobs || [])) {
+    const s = jobStatus(j);
+    const bar = s.bar === undefined ? "" : s.bar < 0 ? `<div class="bar indeterminate"><i></i></div>` : `<div class="bar"><i style="width:${s.bar}%"></i></div>`;
+    const albums = (j.releases || []).length ? `<ul class="albums">${j.releases.map(r => `<li>${esc(r.folder)}<small>${esc(r.tracks)} track${r.tracks === 1 ? "" : "s"}</small></li>`).join("")}</ul>` : "";
+    const badge = j.kind ? `<span class="badge">${esc(j.kind)}</span>` : "";
+    const heading = j.title || j.source_url;
+    const action = j.canceling
+      ? `<button class="btn" disabled>Canceling…</button>`
+      : j.cancellable
+        ? `<button class="btn" data-jcancel="${esc(j.id)}">Cancel</button>`
+        : TERMINAL_JOB.has(j.status)
+          ? `<button class="btn" data-jdismiss="${esc(j.id)}">Dismiss</button>`
+          : "<span></span>";
+    rows.push(`<li class="item ${s.cls}"><div class="record${s.cls === "busy" ? " spin" : ""}" aria-hidden="true"></div>
+      <div><div class="title">${esc(heading)}${badge}</div><div class="state${s.ok ? " ok" : ""}${s.bad ? " bad" : ""}">${esc(s.text)}</div>${bar}${albums}</div>
+      ${action}</li>`);
   }
   $("list").innerHTML = rows.join("") || `<li class="empty">Nothing yet. Albums you add show up here.</li>`;
   const busy = reading.size > 0 || Object.keys(local).length > 0;
@@ -453,13 +497,122 @@ function render() {
 }
 
 $("list").onclick = async e => {
+  const jid = e.target.dataset && e.target.dataset.jcancel;
+  if (jid) {
+    e.target.disabled = true;
+    e.target.textContent = "Canceling…";
+    await api(`jobs/${encodeURIComponent(jid)}/cancel`, {method: "POST"}).catch(err => $("uerr").textContent = err.message);
+    poll();
+    return;
+  }
+  const jdid = e.target.dataset && e.target.dataset.jdismiss;
+  if (jdid) {
+    e.target.disabled = true;
+    await api(`jobs/${encodeURIComponent(jdid)}`, {method: "DELETE"}).catch(err => $("uerr").textContent = err.message);
+    poll();
+    return;
+  }
   const id = e.target.dataset && e.target.dataset.cancel;
   if (!id) return;
   if (e.target.textContent === "Cancel" && !confirm("Remove this upload? You'd have to upload it again from the start.")) return;
-  await api(`drops/${id}`, {method: "DELETE"}).catch(err => $("uerr").textContent = err.message);
+  await api(`drops/${encodeURIComponent(id)}`, {method: "DELETE"}).catch(err => $("uerr").textContent = err.message);
   poll();
 };
 window.addEventListener("beforeunload", e => { if (Object.keys(local).length || reading.size) { e.preventDefault(); e.returnValue = ""; } });
+
+// ---- url imports (paste a link) ----
+function jobStatus(j) {
+  const totalBytes = Number(j.bytes_total) || 0;
+  const doneBytes = Number(j.bytes_done) || 0;
+  switch (j.status) {
+    case "queued": return {cls: "busy", text: "Queued", bar: -1};
+    case "validating": return {cls: "busy", text: "Checking the link", bar: -1};
+    case "downloading":
+      if (j.kind === "streaming") {
+        const pct = totalBytes > 0 ? Math.min(100, Math.max(0, Math.round(100 * doneBytes / totalBytes))) : -1;
+        const label = totalBytes > 0
+          ? `Downloading ${size(doneBytes)} of ${size(totalBytes)}`
+          : (j.detail || "Downloading from streaming service");
+        return {cls: "busy", text: label, bar: pct};
+      }
+      if (j.files_total > 0) {
+        const fpct = Math.min(100, Math.max(0, Math.round(100 * (j.files_done || 0) / j.files_total)));
+        return {cls: "busy", text: `Downloading ${j.files_done} of ${j.files_total} files`, bar: fpct};
+      }
+      return {cls: "busy", text: totalBytes > 0 ? `Downloading ${size(doneBytes)} of ${size(totalBytes)}` : "Downloading",
+              bar: totalBytes > 0 ? Math.min(100, Math.max(0, Math.round(100 * doneBytes / totalBytes))) : -1};
+    case "extracting": return {cls: "busy", text: "Unpacking", bar: -1};
+    case "scanning": return {cls: "busy", text: "Reading the tags", bar: -1};
+    case "organizing": return {cls: "busy", text: "Filing into your library", bar: -1};
+    case "rescanning": return {cls: "busy", text: "Updating the library", bar: -1};
+    case "done": return {cls: "done", text: j.error ? `Added. ${j.error}` : "Added", ok: !j.error};
+    case "canceled": return {cls: "failed", text: "Canceled", bad: true};
+    case "failed": return {cls: "failed", text: j.error || "Import failed", bad: true};
+    default: return {cls: "idle", text: j.status};
+  }
+}
+
+function setJob(snap) {
+  if (!state.jobs) state.jobs = [];
+  const i = state.jobs.findIndex(j => j.id === snap.id);
+  if (i >= 0) state.jobs[i] = snap; else state.jobs.unshift(snap);
+  if (TERMINAL_JOB.has(snap.status)) {
+    libLoaded = false;
+    closeJobEvent(snap.id);
+  }
+}
+
+function closeJobEvent(id) {
+  const entry = urlEvents[id];
+  if (!entry) return;
+  if (entry.retryTimer) clearTimeout(entry.retryTimer);
+  if (entry.es) entry.es.close();
+  delete urlEvents[id];
+}
+
+function openJobEvent(id, attempts = 0) {
+  if (urlEvents[id]?.es) return;
+  const es = new EventSource(API + "jobs/" + encodeURIComponent(id) + "/events");
+  const entry = {es, retryTimer: null, attempts};
+  urlEvents[id] = entry;
+  es.onmessage = ev => {
+    entry.attempts = 0;
+    try { setJob(JSON.parse(ev.data)); render(); } catch {}
+  };
+  es.onerror = () => {
+    es.close();
+    entry.es = null;
+    const cur = (state.jobs || []).find(j => j.id === id);
+    if (!cur || TERMINAL_JOB.has(cur.status) || $("app").hidden) {
+      delete urlEvents[id];
+      return;
+    }
+    const delay = Math.min(15000, 1000 * Math.pow(2, Math.min(entry.attempts, 4)));
+    entry.retryTimer = setTimeout(() => {
+      delete urlEvents[id];
+      if (!$("app").hidden) openJobEvent(id, entry.attempts + 1);
+    }, delay);
+  };
+}
+
+$("linkform").onsubmit = async e => {
+  e.preventDefault();
+  $("uerr").textContent = "";
+  const url = $("linkurl").value.trim();
+  if (!url) return;
+  const btn = $("linkbtn");
+  btn.disabled = true;
+  try {
+    const r = await api("import/url", {method: "POST", json: {url, mode: "auto"}});
+    $("linkurl").value = "";
+    const d = await api("jobs"); state.jobs = d.jobs || [];
+    openJobEvent(r.job_id);
+    render();
+  } catch (err) { $("uerr").textContent = err.message; }
+  finally { btn.disabled = false; }
+};
+
+function closeJobEvents() { for (const id of Object.keys(urlEvents)) closeJobEvent(id); }
 
 // ---- tabs ----
 function setTab(which) {   // pure view switch: safe to call while signed out
@@ -685,9 +838,14 @@ async function doAct(kind, body, key, btn) {
 async function poll() {
   clearTimeout(timer);
   if ($("app").hidden || $("pane-add").hidden) return;   // signed out, or on the Library tab
-  const before = state.drops.filter(d => d.status === "done").length;
+  const beforeDrops = (state.drops || []).filter(d => d.status === "done").length;
+  const beforeJobs = (state.jobs || []).filter(j => j.status === "done").length;
   try {
-    state = await api("status");
+    const [st, jb] = await Promise.all([api("status"), api("jobs")]);
+    state = {...st, jobs: jb.jobs || st.jobs || []};
+    for (const j of state.jobs) {
+      if (!TERMINAL_JOB.has(j.status)) openJobEvent(j.id);
+    }
     render();
   } catch (e) {
     // Keep polling through a blip, but stop once the session is gone.
@@ -697,14 +855,16 @@ async function poll() {
   }
   if ($("app").hidden || $("pane-add").hidden) return;
   // A finished import means the library changed: refresh the tab on next visit.
-  if (state.drops.filter(d => d.status === "done").length !== before) libLoaded = false;
-  timer = setTimeout(poll, state.drops.some(d => !["done", "error"].includes(d.status)) || reading.size ? 2000 : 10000);
+  if ((state.drops || []).filter(d => d.status === "done").length !== beforeDrops ||
+      (state.jobs || []).filter(j => j.status === "done").length !== beforeJobs) libLoaded = false;
+  const activeJob = (state.jobs || []).some(j => !TERMINAL_JOB.has(j.status));
+  timer = setTimeout(poll, (state.drops || []).some(d => !["done", "error"].includes(d.status)) || activeJob || reading.size ? 2000 : 10000);
 }
 // The server put the session and the import list in the page, so the first
 // paint is already the finished screen. Fall back to asking if it didn't.
 const BOOT = window.BOOT;
 if (BOOT) {
-  if (BOOT.status) state = BOOT.status;
+  if (BOOT.status) state = {...BOOT.status, drops: BOOT.status.drops || [], jobs: BOOT.status.jobs || []};
   show(BOOT.user, !!BOOT.status);
   // Served from the offline copy (older than a few seconds): refresh now.
   if (Date.now() / 1000 - BOOT.t > 5) api("me").then(r => show(r.user)).catch(() => {});

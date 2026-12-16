@@ -28,6 +28,11 @@ IMAGE_EXT = {".jpg", ".jpeg", ".png"}
 COVER_NAMES = ("cover", "folder", "front", "album", "albumart")
 DISC_DIR = re.compile(r"^(cd|disc|disk)\s*\d+$", re.I)
 ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+RESERVED_NTFS = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
 
 
 def sanitize(name: str, limit: int = 150) -> str:
@@ -37,7 +42,22 @@ def sanitize(name: str, limit: int = 150) -> str:
     name = ILLEGAL.sub("_", name)
     name = re.sub(r"\s+", " ", name).strip()
     name = name[:limit].rstrip(" .")  # NTFS forbids trailing dots/spaces
-    return name or "_"
+    if not name:
+        return "_"
+    stem = name.split(".", 1)[0].upper()
+    if stem in RESERVED_NTFS:
+        name = f"{name}_"
+    return name
+
+
+def _is_safe_regular(path: str, real_root: str) -> bool:
+    if os.path.islink(path):
+        return False
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        return False
+    return real == real_root or real.startswith(real_root + os.sep)
 
 
 def _first(tags, key: str) -> str:
@@ -109,13 +129,17 @@ def _fallback_album(path: str, root: str) -> str:
     return os.path.basename(d) or "Unknown Album"
 
 
-def _find_cover(audio_path: str, root: str) -> str | None:
+def _find_cover(audio_path: str, root: str, real_root: str) -> str | None:
     """Image next to the audio file, or in a parent dir up to root."""
     d = os.path.dirname(audio_path)
     root = os.path.normpath(root)
     while True:
         try:
-            imgs = sorted(f for f in os.listdir(d) if os.path.splitext(f)[1].lower() in IMAGE_EXT)
+            imgs = sorted(
+                f for f in os.listdir(d)
+                if os.path.splitext(f)[1].lower() in IMAGE_EXT
+                and _is_safe_regular(os.path.join(d, f), real_root)
+            )
         except OSError:
             imgs = []
         if imgs:
@@ -128,18 +152,21 @@ def _find_cover(audio_path: str, root: str) -> str | None:
 
 def scan(root: str) -> list[Release]:
     """Group every audio file under root into releases by (album, album artist)."""
+    real_root = os.path.realpath(root)
     releases: dict[str, Release] = {}
     for dp, _, files in os.walk(root):
         for f in sorted(files):
             if os.path.splitext(f)[1].lower() not in AUDIO_EXT:
                 continue
             p = os.path.join(dp, f)
+            if not _is_safe_regular(p, real_root):
+                continue
             t = read_track(p, _fallback_album(p, root))
             folder = sanitize(f"{t.album} - {t.album_artist}")
             rel = releases.setdefault(folder.lower(), Release(folder=folder))
             rel.tracks.append(t)
             if rel.cover is None:
-                rel.cover = _find_cover(p, root)
+                rel.cover = _find_cover(p, root, real_root)
     out = list(releases.values())
     owners: dict[str, int] = {}
     for r in out:
@@ -172,9 +199,9 @@ def plan(releases: list[Release]) -> list[Move]:
             used.add(stem.lower())
             moves.append(Move(t.src, os.path.join(rel.folder, stem + ext)))
             lrc = os.path.splitext(t.src)[0] + ".lrc"
-            if os.path.exists(lrc):
+            if os.path.exists(lrc) and not os.path.islink(lrc):
                 moves.append(Move(lrc, os.path.join(rel.folder, stem + ".lrc")))
-        if rel.cover:
+        if rel.cover and not os.path.islink(rel.cover):
             moves.append(Move(rel.cover, os.path.join(rel.folder, "cover" + os.path.splitext(rel.cover)[1].lower().replace(".jpeg", ".jpg"))))
     return moves
 
@@ -188,7 +215,7 @@ def _same_file(a: str, b: str) -> bool:
 
 def apply(moves: list[Move], library: str, dry_run: bool = False) -> list[str]:
     """Move files into the library. An existing file at the destination is
-    replaced (a re-download of the same track wins). Returns dest paths."""
+    replaced atomically once the staged copy is complete. Returns dest paths."""
     done = []
     remaining: dict[str, int] = {}
     for m in moves:  # a cover can serve several releases: copy until its last use
@@ -207,20 +234,26 @@ def apply(moves: list[Move], library: str, dry_run: bool = False) -> list[str]:
         if os.path.exists(dest) and not _same_file(m.src, dest):
             key = os.path.normcase(os.path.abspath(dest))
             later = [x for x in moves if os.path.normcase(os.path.abspath(x.src)) == key and remaining.get(x.src)]
-            if later:  # dest is a file we still have to move: park it, don't delete it
+            if later:  # dest is a file we still have to move: park it, don't overwrite it
                 parked = dest + ".parked"
                 os.replace(dest, parked)
                 remaining[parked] = remaining.pop(later[0].src)
                 for x in later:
                     x.src = parked
-            else:
-                os.remove(dest)
         tmp = dest + ".importing"
-        if remaining[m.src]:
-            shutil.copy2(m.src, tmp)
-        else:
-            shutil.move(m.src, tmp)  # rename on same fs, copy+delete across fs
-        os.replace(tmp, dest)
+        try:
+            if remaining[m.src]:
+                shutil.copy2(m.src, tmp)
+            else:
+                shutil.move(m.src, tmp)  # rename on same fs, copy+delete across fs
+            os.replace(tmp, dest)
+        except BaseException:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+            raise
         done.append(m.dest)
     return done
 
