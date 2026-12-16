@@ -26,6 +26,9 @@ from aiohttp import web
 
 import library
 import organize
+import url_import.api as url_api
+from url_import import jobs as url_jobs
+from url_import import navidrome
 
 LIBRARY = os.environ.get("LIBRARY", "/music")
 TRASH = os.environ.get("TRASH", "/trash")
@@ -254,7 +257,6 @@ async def status(req: web.Request) -> web.Response:
 # delete can never run while a drop is being filed.
 
 work_lock = asyncio.Lock()
-scan_lock = asyncio.Lock()
 
 
 def _bad(reason: str, status: int = 400) -> web.Response:
@@ -411,42 +413,9 @@ def import_drop(d: dict) -> list[dict]:
         shutil.rmtree(work, ignore_errors=True)
 
 
-async def subsonic(creds: dict, method: str, http: aiohttp.ClientSession) -> dict:
-    q = {**creds, "v": "1.16.1", "c": "importer", "f": "json"}
-    async with http.get(f"{NAVIDROME}/rest/{method}", params=q) as r:
-        return (await r.json())["subsonic-response"]
-
-
 async def scan_library(creds: dict) -> str | None:
-    """Ask Navidrome to scan and wait for it. Returns an error string or None.
-
-    Serialized with scan_lock so two concurrent deletes don't stack scans, and
-    with an early check that a scan actually started (startScan is a no-op if
-    one is already running, which would otherwise poll a stale status).
-    """
-    if not creds.get("t"):
-        return "no Subsonic token from login; the hourly scan will pick it up"
-    async with scan_lock:
-        try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
-                r = await subsonic(creds, "startScan", http)
-                if r.get("status") != "ok":
-                    return f"scan refused: {r.get('error', {}).get('message')}"
-                idle = 0
-                for _ in range(600):
-                    await asyncio.sleep(2)
-                    r = await subsonic(creds, "getScanStatus", http)
-                    if r.get("scanStatus", {}).get("scanning"):
-                        idle = 0
-                        continue
-                    # A scan may not have started yet when we first ask; require
-                    # two idle answers in a row before calling it finished.
-                    idle += 1
-                    if idle >= 2:
-                        return None
-                return "scan still running after 20 min"
-        except Exception as e:
-            return f"scan request failed: {e}"
+    """Ask Navidrome to scan and wait for it. Delegates to the shared client."""
+    return await navidrome.scan(creds)
 
 
 def _norm(path: str) -> str:
@@ -639,10 +608,16 @@ async def to_slash(req: web.Request) -> web.Response:
     raise web.HTTPFound(PREFIX + "/")
 
 
+URL_ENV = url_jobs.Env(library=LIBRARY, temp_root=os.path.join(BUFFER, "url"),
+                       work_lock=work_lock, expand=expand_zips, scan=scan_library)
+URL_STORE = url_jobs.Store(URL_ENV)
+
+
 async def on_start(app: web.Application) -> None:
     os.makedirs(os.path.join(BUFFER, "work"), exist_ok=True)
     load_state()
-    app["tasks"] = [asyncio.create_task(batch_worker()), asyncio.create_task(janitor())]
+    app["tasks"] = [asyncio.create_task(batch_worker()), asyncio.create_task(janitor()),
+                    url_jobs.worker_task(URL_ENV, URL_STORE)]
     if any(d["status"] == "queued" for d in drops.values()):
         wake.set()
 
@@ -669,6 +644,7 @@ def make_app() -> web.Application:
         web.post(PREFIX + "/api/library/restore", library_restore),
         web.post(PREFIX + "/api/library/purge", library_purge),
     ])
+    url_api.register(app, URL_ENV, URL_STORE, session_of)
     app.on_startup.append(on_start)
     return app
 
