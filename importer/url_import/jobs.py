@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 
 import aiohttp
 
-from . import archive, detect, fetch, html_listing, navidrome, organize_bridge, security, ssrf
+from . import archive, detect, fetch, html_listing, navidrome, organize_bridge, riper_client, security, ssrf, streaming
 
 log = logging.getLogger("urljobs")
 
@@ -184,20 +184,10 @@ async def _run(env: Env, store: Store, job: Job) -> None:
     os.makedirs(work, exist_ok=True)
     try:
         job._emit(status="validating")
-        ssrf.validate(job.url)
-
-        job._emit(status="downloading")
-        store.save()
-        async with aiohttp.ClientSession(connector=_pinned_connector(),
-                                         timeout=aiohttp.ClientTimeout(connect=CONNECT_S, sock_read=30)) as http:
-            top, ctype = await fetch.download(http, job.url, work, job.cancel, job.progress, MAX_FILE_BYTES)
-            kind = detect.detect(ctype, os.path.basename(top), top)
-            job.kind = kind
-            if kind == detect.HTML:
-                await _collect_listing(http, job, work, top)
-            elif kind == detect.ARCHIVE:
-                _collect_archive(env, job, work, top)
-            # detect.AUDIO: the single file is already in work.
+        if streaming.match(job.url):
+            await _run_streaming(env, store, job, work)
+        else:
+            await _run_direct(env, store, job, work)
 
         job._emit(status="scanning")
         store.save()
@@ -211,13 +201,42 @@ async def _run(env: Env, store: Store, job: Job) -> None:
         job._emit(status="done", error=warn)
     except fetch.Canceled:
         job._emit(status="canceled")
-    except (ssrf.Reject, archive.ZipError, html_listing.ListingError, ValueError) as e:
+    except (ssrf.Reject, archive.ZipError, html_listing.ListingError, ValueError, riper_client.RipperError) as e:
         job._emit(status="failed", error=str(e))
     except Exception as e:
         log.exception("url job %s failed", job.id)
         job._emit(status="failed", error=f"the import failed: {e}")
     finally:
         store.save()
+
+
+async def _run_direct(env: Env, store: Store, job: Job, work: str) -> None:
+    ssrf.validate(job.url)
+    job._emit(status="downloading")
+    store.save()
+    async with aiohttp.ClientSession(connector=_pinned_connector(),
+                                     timeout=aiohttp.ClientTimeout(connect=CONNECT_S, sock_read=30)) as http:
+        top, ctype = await fetch.download(http, job.url, work, job.cancel, job.progress, MAX_FILE_BYTES)
+        kind = detect.detect(ctype, os.path.basename(top), top)
+        job.kind = kind
+        if kind == detect.HTML:
+            await _collect_listing(http, job, work, top)
+        elif kind == detect.ARCHIVE:
+            _collect_archive(env, job, work, top)
+        # detect.AUDIO: the single file is already in work.
+
+
+async def _run_streaming(env: Env, store: Store, job: Job, work: str) -> None:
+    job.kind = "streaming"
+    job._emit(status="downloading", files_total=1)
+    store.save()
+    st = await riper_client.rip(job.url, work, job.cancel)
+    if st.get("status") == "canceled" or job.cancel.is_set():
+        raise fetch.Canceled()
+    if st.get("status") != "done":
+        raise ValueError(st.get("error") or "the download did not finish")
+    job._emit(files_done=1)
+    _collect_archive(env, job, work, st["file"])
 
 
 async def _collect_listing(http, job: Job, work: str, listing_path: str) -> None:
