@@ -1,0 +1,44 @@
+# Navidrome — self-hosted music streaming, served at https://music.cal.taxi
+# via the `immich-photos` Cloudflare tunnel (ingress -> http://127.0.0.1:4533).
+# Library: F:\Nathan\Music (read-only). Files are streamed untranscoded.
+# music.cal.taxi/import -> importer (127.0.0.1:4534): drag-and-drop uploads, admin
+# Navidrome login, batched into the library as "<Album> - <AlbumArtist>/NN. Title.ext".
+# Start/update: `docker compose up -d --build` in this folder.
+name: navidrome
+
+services:
+  navidrome:
+    image: deluan/navidrome:0.65.0
+    container_name: navidrome
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4533:4533"   # loopback only; public access goes through the tunnel
+    environment:
+      ND_MUSICFOLDER: /music
+      ND_SCANNER_SCHEDULE: "@every 1h"          # Docker Desktop can't watch F: for changes; rescan hourly
+      ND_ENABLETRANSCODINGCONFIG: "false"
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"
+      ND_LOGLEVEL: info
+    volumes:
+      - navidrome-data:/data            # SQLite DB in a WSL volume (not on NTFS)
+      - F:/Nathan/Music:/music:ro
+
+  importer:
+    build: ./importer
+    container_name: navidrome-importer
+    restart: unless-stopped
+    depends_on: [navidrome]
+    ports:
+      - "127.0.0.1:4534:4534"   # tunnel routes music.cal.taxi/import* here
+    environment:
+      NAVIDROME_URL: http://navidrome:4533
+      BATCH_QUIET_S: "20"
+      TRASH_DAYS: "3"
+    volumes:
+      - importer-buffer:/buffer         # upload buffer (WSL volume, fast)
+      - F:/Nathan/Music:/music          # read-write: the importer files releases here
+      - F:/Nathan/Music-trash:/trash    # read-write: removed albums wait here, then are purged
+
+volumes:
+  navidrome-data:
+  importer-buffer:

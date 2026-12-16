@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add Music</title>
+<link rel="preload" href="fonts/familjen-latin.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:"Familjen Grotesk";font-weight:400 700;font-display:swap;src:url(fonts/familjen-latin.woff2) format("woff2");
+  unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Familjen Grotesk";font-weight:400 700;font-display:swap;src:url(fonts/familjen-latin-ext.woff2) format("woff2");
+  unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+:root{
+  --bg:#1b1815; --surface:#25211d; --raised:#2e2924; --line:#3b342d;
+  --ink:#f1e9de; --muted:#a89d8f; --label:#e2b24c; --label-ink:#2a2116;
+  --ok:#93c47d; --bad:#e8775f; --vinyl:#0e0d0c; --groove:#2a2724;
+  --bad-soft:rgba(232,119,95,.4); --bad-wash:rgba(232,119,95,.1);
+  --font:"Familjen Grotesk",system-ui,sans-serif;
+}
+@media (prefers-color-scheme:light){:root{
+  --bg:#e9e3d9; --surface:#f5f0e8; --raised:#fffaf2; --line:#d6ccbd;
+  --ink:#231d17; --muted:#6f6457; --label:#c8921f; --label-ink:#2a2116;
+  --ok:#3f7f2c; --bad:#b9432b; --vinyl:#171513; --groove:#34302c;
+  --bad-soft:rgba(185,67,43,.4); --bad-wash:rgba(185,67,43,.1);
+}}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 var(--font);-webkit-font-smoothing:antialiased}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--label);outline-offset:3px;border-radius:6px}
+[hidden]{display:none!important}
+
+.shell{max-width:760px;margin:0 auto;padding:20px 16px 64px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:48px}
+.back{display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:var(--muted);font-weight:500;padding:6px 0}
+.back:hover{color:var(--ink)}
+.back svg{width:18px;height:18px}
+.who{display:flex;align-items:center;gap:14px;color:var(--muted);font-size:14px}
+.link-btn{background:none;border:0;padding:6px 0;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.link-btn:hover{color:var(--ink)}
+
+h1{font-size:44px;line-height:1.05;font-weight:700;letter-spacing:-.02em;margin:0 0 10px}
+.lede{color:var(--muted);font-size:18px;margin:0 0 32px;max-width:52ch}
+
+/* ---- record + sleeve ---- */
+.record{position:relative;border-radius:50%;background:
+  radial-gradient(circle at 50% 50%, var(--bg) 0 3.2%, transparent 3.4%),
+  radial-gradient(circle at 50% 50%, var(--label) 0 30%, transparent 30.5%),
+  repeating-radial-gradient(circle at 50% 50%, var(--vinyl) 0 1.1%, var(--groove) 1.25%, var(--vinyl) 1.5%);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.04)}
+.record::after{content:"";position:absolute;inset:0;border-radius:50%;
+  background:conic-gradient(from 40deg, transparent 0 20%, rgba(255,255,255,.10) 25%, transparent 32% 70%, rgba(255,255,255,.07) 75%, transparent 82%)}
+.spin{animation:spin 1.6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.drop{position:relative;display:grid;grid-template-columns:240px 1fr;gap:36px;align-items:center;
+  background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:32px;transition:border-color .2s, background .2s}
+.drop.over{border-color:var(--label);background:var(--raised)}
+.deck{position:relative;width:240px;height:170px}
+.deck .record{position:absolute;width:150px;height:150px;top:10px;left:62px;transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+.sleeve{position:absolute;left:0;top:0;width:170px;height:170px;border-radius:4px;
+  background:var(--label);display:flex;align-items:flex-end;padding:16px;box-shadow:8px 0 18px rgba(0,0,0,.35)}
+.sleeve::before{content:"";position:absolute;inset:12px;border:1.5px solid rgba(42,33,22,.35);border-radius:2px}
+.sleeve span{position:relative;font-weight:700;font-size:26px;letter-spacing:-.02em;color:var(--label-ink);line-height:.95}
+.drop.over .deck .record,.drop.busy .deck .record{transform:translateX(30px)}
+.drop h2{font-size:24px;font-weight:600;margin:0 0 6px;letter-spacing:-.01em}
+.drop p{margin:0 0 20px;color:var(--muted)}
+.actions{display:flex;flex-wrap:wrap;gap:10px}
+.btn{border:1px solid var(--line);background:var(--raised);border-radius:10px;padding:10px 16px;font-weight:600}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--label);border-color:var(--label);color:var(--label-ink)}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn:disabled{opacity:.5;cursor:default}
+.notice{color:var(--bad);margin:14px 0 0;min-height:1.5em}
+
+/* ---- queue ---- */
+.queue{margin-top:44px}
+.queue h3{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 6px}
+.items{list-style:none;margin:0;padding:0}
+.item>div{min-width:0}
+.drop>div{min-width:0}
+body{overflow-x:hidden}
+.item{display:grid;grid-template-columns:40px 1fr auto;gap:16px;align-items:start;padding:18px 0;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.item .record{width:40px;height:40px;margin-top:2px}
+.item.idle .record{opacity:.55}
+.item.failed .record{opacity:.35;filter:grayscale(1)}
+.title{font-weight:600;font-size:17px;word-break:break-word}
+.state{color:var(--muted);font-size:14px;margin-top:2px}
+.state.ok{color:var(--ok)}.state.bad{color:var(--bad)}
+.bar{height:4px;border-radius:2px;background:var(--line);margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--label);transition:width .4s}
+.bar.indeterminate i{width:30%;animation:slide 1.2s ease-in-out infinite}
+@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
+.albums{margin:10px 0 0;padding:0;list-style:none}
+.albums li{font-size:15px;padding:2px 0}
+.albums small{color:var(--muted);font-size:13px;margin-left:6px;white-space:nowrap}
+.item .btn{padding:6px 12px;font-size:14px;font-weight:500}
+.empty{color:var(--muted);padding:18px 0;border-top:1px solid var(--line)}
+
+/* ---- tabs ---- */
+.tabs{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--line);border-radius:12px;background:var(--surface);margin-bottom:28px}
+.tab{border:0;background:none;padding:8px 18px;border-radius:9px;font-weight:600;color:var(--muted);font-size:15px}
+.tab:hover{color:var(--ink)}
+.tab[aria-selected="true"]{background:var(--label);color:var(--label-ink)}
+.tab .count{font-weight:500;opacity:.75;margin-left:6px;font-size:13px}
+
+/* ---- library ---- */
+.searchbar{position:relative;margin:0 0 8px}
+.searchbar input{width:100%;padding:12px 14px 12px 40px;border-radius:10px;border:1px solid var(--line);
+  background:var(--surface);color:var(--ink);font:inherit;font-size:16px}
+.searchbar input:focus{outline:none;border-color:var(--label)}
+.searchbar svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);width:17px;height:17px;color:var(--muted)}
+
+.rowlist{margin:0;padding:0;list-style:none}
+.rowlist > li{list-style:none}
+.trackrow{display:block;padding:0;border:0}
+.row{display:grid;grid-template-columns:52px 1fr auto;gap:16px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+.rowlist > .row:first-child{border-top:0}
+.row .art{width:52px;height:52px;border-radius:6px;object-fit:cover;background:var(--raised);border:1px solid var(--line);display:block}
+.row .art.blank{display:grid;place-items:center;color:var(--muted);font-size:20px}
+.row .name{font-weight:600;font-size:16px;word-break:break-word}
+.row .sub{color:var(--muted);font-size:13px;margin-top:2px}
+.row .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.row .btn{padding:6px 12px;font-size:14px;font-weight:500}
+.btn.danger{color:var(--bad);border-color:var(--bad-soft)}
+.btn.danger:hover{border-color:var(--bad);background:var(--bad-wash)}
+.tracks{margin:0 0 6px 68px;padding:0;list-style:none}
+.tracks li{display:grid;grid-template-columns:34px 1fr auto auto;gap:12px;align-items:center;
+  padding:9px 0;border-top:1px solid var(--line);font-size:15px}
+.tracks li:first-child{border-top:0}
+.tracks .n{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;text-align:right}
+.tracks .t{word-break:break-word}
+.tracks .d{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.tracks .btn{padding:4px 10px;font-size:13px;font-weight:500}
+.tracks .lrc{font-size:11px;color:var(--label);border:1px solid var(--line);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:1px}
+.tracks .loading{color:var(--muted);font-size:14px;padding:10px 0}
+.trashhead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:44px 0 4px}
+.trashhead h3{margin:0;font-size:15px;font-weight:600;color:var(--muted)}
+.trashhead small{color:var(--muted);font-size:13px}
+.trash .row .art{display:grid;place-items:center;color:var(--muted);font-size:18px}
+.expiry{font-size:12px;color:var(--muted);margin-top:2px}
+.expiry.soon{color:var(--bad)}
+.foot{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+.foot code{font-size:12px}
+
+/* ---- login ---- */
+.login{max-width:380px;margin:8vh auto 0}
+.login .record{width:72px;height:72px;margin-bottom:28px}
+.login h1{font-size:34px}
+.login p{color:var(--muted);margin:0 0 28px}
+.field{display:block;font-weight:500;font-size:14px;margin-bottom:16px}
+.field input{display:block;width:100%;margin-top:6px;padding:12px 14px;border-radius:10px;border:1px solid var(--line);
+  background:var(--surface);color:var(--ink);font:inherit;font-size:16px}
+.field input:focus{outline:none;border-color:var(--label)}
+.login .btn{width:100%;padding:12px}
+
+@media (max-width:600px){
+  h1{font-size:34px}
+  .top{margin-bottom:32px}
+  .drop{grid-template-columns:1fr;gap:20px;padding:24px}
+  .deck{width:200px;height:140px}
+  .sleeve{width:140px;height:140px}
+  .sleeve span{font-size:22px}
+  .deck .record{width:124px;height:124px;left:50px;top:8px}
+  .row{grid-template-columns:44px 1fr;row-gap:8px}
+  .row .art{width:44px;height:44px}
+  .row .acts{grid-column:2;justify-content:flex-start;flex-wrap:wrap}
+  .tracks{margin-left:0}
+  .tracks li{grid-template-columns:26px 1fr auto;row-gap:6px}
+  .tracks .btn{grid-column:2;justify-self:start}
+}
+@media (prefers-reduced-motion:reduce){
+  .spin{animation:none}
+  .bar.indeterminate i{animation:none;width:100%;opacity:.4}
+  .deck .record{transition:none}
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <a class="back" href="/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>Back to library</a>
+    <div class="who" id="who" hidden><span id="uname"></span><button class="link-btn" id="out">Log out</button></div>
+  </header>
+
+  <form id="login" class="login" hidden>
+    <div class="record" aria-hidden="true"></div>
+    <h1>Add music</h1>
+    <p>Sign in with your Navidrome account.</p>
+    <label class="field">Username<input name="username" autocomplete="username" required></label>
+    <label class="field">Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary">Sign in</button>
+    <p class="notice" id="lerr" role="alert"></p>
+  </form>
+
+  <main id="app" hidden>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button class="tab" role="tab" id="tab-add" aria-selected="true" aria-controls="pane-add">Add music</button>
+      <button class="tab" role="tab" id="tab-lib" aria-selected="false" aria-controls="pane-lib">Library<span class="count" id="libcount"></span></button>
+    </nav>
+
+    <section id="pane-add" role="tabpanel" aria-labelledby="tab-add">
+    <h1>Add music</h1>
+    <p class="lede">Drop downloaded folders or zip files. Each album is renamed from its tags and added to your library.</p>
+
+    <section class="drop" id="drop" aria-label="Drop folders or zip files here">
+      <div class="deck" aria-hidden="true"><div class="record" id="bigrec"></div><div class="sleeve"><span>Drop<br>here</span></div></div>
+      <div>
+        <h2 id="dropTitle">Drop folders or zip files</h2>
+        <p id="dropHint">Several at once is fine. They're added together.</p>
+        <div class="actions">
+          <button class="btn primary" id="choose">Choose folder</button>
+          <button class="btn" id="zip">Choose zip files</button>
+        </div>
+      </div>
+    </section>
+    <input id="pick" type="file" webkitdirectory multiple hidden>
+    <input id="pickzip" type="file" accept=".zip,application/zip" multiple hidden>
+    <p class="notice" id="uerr" role="alert"></p>
+
+    <section class="queue">
+      <h3>Recent imports</h3>
+      <ul class="items" id="list" aria-live="polite"></ul>
+    </section>
+    </section>
+
+    <section id="pane-lib" role="tabpanel" aria-labelledby="tab-lib" hidden>
+      <h1>Library</h1>
+      <p class="lede" id="liblede">Everything in your library. Removing an album or song sends it to the trash, where it stays restorable for a few days.</p>
+      <div class="searchbar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4.2-4.2"/></svg>
+        <input id="q" type="search" placeholder="Filter by album or artist" autocomplete="off" spellcheck="false" aria-label="Filter albums">
+      </div>
+      <p class="notice" id="libnotice" role="status" aria-live="polite"></p>
+      <ul class="rowlist" id="albums"></ul>
+
+      <div class="trashhead">
+        <h3>Trash</h3>
+        <small id="trashnote"></small>
+      </div>
+      <ul class="rowlist trash" id="trash"></ul>
+      <p class="foot" id="libfoot"></p>
+    </section>
+  </main>
+</div>
+<!--BOOT-->
+<script>
+const API = "api/";
+const CHUNK = 64 * 1024 * 1024;               // Cloudflare caps a request at 100 MB
+const $ = id => document.getElementById(id);
+const local = {};                               // id -> {sent,size} for drops uploading in this tab
+const reading = new Map();                      // temp key -> name, while files are being collected
+let readSeq = 0;
+
+async function api(path, opts = {}) {
+  const r = await fetch(API + path, {credentials: "same-origin", ...opts,
+    headers: {"X-Importer": "1", ...(opts.json ? {"Content-Type": "application/json"} : {}), ...(opts.headers || {})},
+    body: opts.json ? JSON.stringify(opts.json) : opts.body});
+  if (r.status === 401 && path !== "login") { show(null); throw new Error("Signed out"); }
+  if (!r.ok) {
+    // The library endpoints answer {"error": "..."}; show that, not the raw JSON.
+    const raw = await r.text();
+    let msg = raw;
+    try { const j = JSON.parse(raw); if (j && j.error) msg = j.error; } catch {}
+    throw Object.assign(new Error(msg || r.statusText), {status: r.status});
+  }
+  return r.json();
+}
+
+function show(user, haveStatus) {
+  $("login").hidden = !!user; $("app").hidden = !user; $("who").hidden = !user;
+  $("uname").textContent = user || "";
+  if (!user) {   // a different account may sign in next: don't reuse anything of theirs
+    clearTimeout(timer);
+    libLoaded = false; openAlbum = null; trackCache.clear();
+    libData = {albums: [], trash: [], trash_days: 3};
+    $("q").value = ""; $("albums").innerHTML = ""; $("trash").innerHTML = "";
+    $("libcount").textContent = ""; $("trashnote").textContent = ""; $("libfoot").innerHTML = "";
+    libNotice("");
+    setTab("add");
+    return;
+  }
+  if (haveStatus) { render(); clearTimeout(timer); timer = setTimeout(poll, 2000); }
+  else poll();
+}
+
+$("login").onsubmit = async e => {
+  e.preventDefault(); $("lerr").textContent = "";
+  const f = new FormData(e.target);
+  try { const r = await api("login", {method: "POST", json: {username: f.get("username"), password: f.get("password")}}); show(r.user); }
+  catch (err) { $("lerr").textContent = err.message; }
+};
+$("out").onclick = async () => {
+  await api("logout", {method: "POST"}).catch(() => {});
+  if (window.caches) for (const k of await caches.keys()) await caches.delete(k);   // don't keep a signed-in copy
+  show(null);
+};
+
+// ---- collecting files from a drop (folders, recursively) ----
+function readAll(reader) {
+  return new Promise((res, rej) => { const out = []; const next = () => reader.readEntries(b => b.length ? (out.push(...b), next()) : res(out), rej); next(); });
+}
+async function walk(entry, prefix, out) {
+  if (entry.isFile) { out.push({path: prefix + entry.name, file: await new Promise((r, j) => entry.file(r, j))}); }
+  else if (entry.isDirectory) { for (const e of await readAll(entry.createReader())) await walk(e, prefix + entry.name + "/", out); }
+}
+
+// ---- tar (pax headers so long/unicode names survive) ----
+const enc = new TextEncoder();
+function header(name, size, type, mtime = 0) {
+  const h = new Uint8Array(512);
+  const put = (s, off, len) => h.set(enc.encode(s).slice(0, len), off);
+  const oct = (n, len) => n.toString(8).padStart(len - 1, "0") + "\0";
+  put(name.replace(/[^\x20-\x7e]/g, "_").slice(-99), 0, 100);
+  put(oct(0o644, 8), 100, 8); put(oct(0, 8), 108, 8); put(oct(0, 8), 116, 8);
+  put(oct(size, 12), 124, 12); put(oct(mtime, 12), 136, 12);
+  put("        ", 148, 8); put(type, 156, 1); put("ustar\0", 257, 6); put("00", 263, 2);
+  let sum = 0; for (const b of h) sum += b;
+  put(sum.toString(8).padStart(6, "0") + "\0 ", 148, 8);
+  return h;
+}
+function paxRecord(key, val) {
+  const body = ` ${key}=${val}\n`; let len = enc.encode(body).length;
+  let n = len + String(len).length; if (String(n).length !== String(len).length) n = len + String(n).length;
+  return enc.encode(n + body);
+}
+const pad = n => new Uint8Array((512 - n % 512) % 512);
+// Deterministic: the same files always give the same bytes, so a re-dropped
+// upload can continue where the server left off.
+function tarBlob(files) {
+  const parts = [];
+  for (const {path, file} of files) {
+    const pax = paxRecord("path", path);
+    parts.push(header("PaxHeader", pax.length, "x"), pax, pad(pax.length));
+    parts.push(header(path, file.size, "0", Math.floor((file.lastModified || 0) / 1000)), file, pad(file.size));
+  }
+  parts.push(new Uint8Array(1024));
+  return new Blob(parts);   // lazy: the file bytes are never copied into memory
+}
+
+// ---- upload one drop into the server's buffer ----
+async function fingerprint(files) {
+  const desc = JSON.stringify(files.map(f => [f.path, f.file.size, f.file.lastModified || 0]));
+  const h = await crypto.subtle.digest("SHA-256", enc.encode(desc));
+  return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+async function upload(files, name, readKey) {
+  files = [...files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const blob = tarBlob(files);
+  const d = await api("drops", {method: "POST", json: {name, size: blob.size, fingerprint: await fingerprint(files)}});
+  let off = d.resumed ? d.received : 0;
+  local[d.id] = {sent: off, size: blob.size};
+  reading.delete(readKey);
+  if (!state.drops.some(x => x.id === d.id)) state.drops.unshift({...d, status: "uploading"});
+  render();
+  while (off < blob.size) {
+    const piece = blob.slice(off, Math.min(off + CHUNK, blob.size));
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const r = await fetch(`${API}drops/${d.id}?offset=${off}`, {method: "PUT", body: piece, credentials: "same-origin", headers: {"X-Importer": "1"}});
+        if (r.status === 409) { const j = await r.json().catch(() => null); if (j && "received" in j) { off = j.received; break; } }
+        if (!r.ok) throw new Error(await r.text());
+        off = (await r.json()).received; break;
+      } catch (e) { if (attempt >= 5) throw e; await new Promise(r => setTimeout(r, 1500 * attempt)); }
+    }
+    local[d.id].sent = off; render();
+  }
+  await api(`drops/${d.id}/commit`, {method: "POST"});
+  delete local[d.id];
+}
+
+function startReading(name) { const k = "r" + (++readSeq); reading.set(k, name); render(); return k; }
+
+async function handle(collect, guessName) {
+  $("uerr").textContent = "";
+  const key = startReading(guessName);
+  let files;
+  try { files = await collect(); }
+  catch (e) { reading.delete(key); render(); $("uerr").textContent = `Couldn't read “${guessName}”: ${e.message}`; return; }
+  files = files.filter(f => !/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(f.path));
+  if (!files.length) { reading.delete(key); render(); $("uerr").textContent = "That drop had no files in it."; return; }
+  const tops = [...new Set(files.map(f => f.path.split("/")[0]))];
+  const name = tops.length === 1 ? tops[0] : `${tops.length} items`;
+  reading.set(key, name); render();
+  try { await upload(files, name, key); }
+  catch (e) { $("uerr").textContent = `Upload of “${name}” stopped: ${e.message}. Drop it again to continue.`; }
+  finally { reading.delete(key); }
+  poll();
+}
+
+const drop = $("drop");
+let depth = 0;
+drop.addEventListener("dragenter", e => { e.preventDefault(); depth++; drop.classList.add("over"); $("dropTitle").textContent = "Let go to add it"; });
+drop.addEventListener("dragover", e => e.preventDefault());
+drop.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; drop.classList.remove("over"); $("dropTitle").textContent = "Drop folders or zip files"; } });
+drop.addEventListener("drop", e => {
+  e.preventDefault(); depth = 0; drop.classList.remove("over"); $("dropTitle").textContent = "Drop folders or zip files";
+  const entries = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+  if (!entries.length) return;
+  const guess = entries.length === 1 ? entries[0].name : `${entries.length} items`;
+  handle(async () => { const files = []; for (const en of entries) await walk(en, "", files); return files; }, guess);
+});
+document.addEventListener("dragover", e => e.preventDefault());   // a miss outside the box shouldn't open the file
+document.addEventListener("drop", e => e.preventDefault());
+$("choose").onclick = () => $("pick").click();
+$("zip").onclick = () => $("pickzip").click();
+$("pickzip").onchange = e => { const fs = [...e.target.files]; e.target.value = "";
+  if (fs.length) handle(async () => fs.map(f => ({path: f.name, file: f})), fs.length === 1 ? fs[0].name : `${fs.length} items`); };
+$("pick").onchange = e => { const fs = [...e.target.files]; e.target.value = "";
+  if (fs.length) handle(async () => fs.map(f => ({path: f.webkitRelativePath || f.name, file: f})), (fs[0].webkitRelativePath || fs[0].name).split("/")[0]); };
+
+// ---- status ----
+let state = {drops: [], now: Date.now() / 1000, batch_quiet_s: 20}, timer;
+const size = n => n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"})[c]);
+
+function describe(d) {
+  const l = local[d.id]; const sent = l ? l.sent : d.received;
+  const pct = Math.min(100, Math.round(100 * sent / d.size));
+  const paused = d.status === "uploading" && !l && state.now - d.touched > 20;
+  if (paused) return {cls: "idle", text: `Paused at ${size(sent)} of ${size(d.size)}. Drop the same folder or zip again to continue.`, bar: pct, cancel: "Cancel"};
+  switch (d.status) {
+    case "uploading": return {cls: "busy", text: `Uploading ${size(sent)} of ${size(d.size)}`, bar: pct};
+    case "queued": return {cls: "busy", text: `Uploaded. Waiting ${state.batch_quiet_s} seconds in case more drops arrive.`, bar: -1, cancel: "Cancel"};
+    case "processing": return {cls: "busy", text: "Renaming and filing into your library", bar: -1};
+    case "scanning": return {cls: "busy", text: "Updating the library", bar: -1};
+    case "done": return {cls: "done", text: d.error ? `Added. ${d.error}` : `Added ${size(d.size)}`, ok: !d.error};
+    case "error": return {cls: "failed", text: d.error ? d.error[0].toUpperCase() + d.error.slice(1) : "Import failed", bad: true, cancel: "Dismiss"};
+    default: return {cls: "idle", text: d.status};
+  }
+}
+
+function render() {
+  const rows = [];
+  for (const name of reading.values())
+    rows.push(`<li class="item busy"><div class="record spin" aria-hidden="true"></div><div><div class="title">${esc(name)}</div>
+      <div class="state">Reading files</div><div class="bar indeterminate"><i></i></div></div><span></span></li>`);
+  for (const d of state.drops) {
+    const s = describe(d);
+    const bar = s.bar === undefined ? "" : s.bar < 0 ? `<div class="bar indeterminate"><i></i></div>` : `<div class="bar"><i style="width:${s.bar}%"></i></div>`;
+    const albums = (d.releases || []).length ? `<ul class="albums">${d.releases.map(r => `<li>${esc(r.folder)}<small>${r.tracks} track${r.tracks === 1 ? "" : "s"}</small></li>`).join("")}</ul>` : "";
+    rows.push(`<li class="item ${s.cls}"><div class="record${s.cls === "busy" ? " spin" : ""}" aria-hidden="true"></div>
+      <div><div class="title">${esc(d.name)}</div><div class="state${s.ok ? " ok" : ""}${s.bad ? " bad" : ""}">${esc(s.text)}</div>${bar}${albums}</div>
+      ${s.cancel ? `<button class="btn" data-cancel="${d.id}">${s.cancel}</button>` : "<span></span>"}</li>`);
+  }
+  $("list").innerHTML = rows.join("") || `<li class="empty">Nothing yet. Albums you add show up here.</li>`;
+  const busy = reading.size > 0 || Object.keys(local).length > 0;
+  drop.classList.toggle("busy", busy);
+  $("bigrec").classList.toggle("spin", busy);
+  $("dropHint").textContent = busy ? "Working on it. You can drop more while you wait." : "Several at once is fine. They're added together.";
+}
+
+$("list").onclick = async e => {
+  const id = e.target.dataset && e.target.dataset.cancel;
+  if (!id) return;
+  if (e.target.textContent === "Cancel" && !confirm("Remove this upload? You'd have to upload it again from the start.")) return;
+  await api(`drops/${id}`, {method: "DELETE"}).catch(err => $("uerr").textContent = err.message);
+  poll();
+};
+window.addEventListener("beforeunload", e => { if (Object.keys(local).length || reading.size) { e.preventDefault(); e.returnValue = ""; } });
+
+// ---- tabs ----
+function setTab(which) {   // pure view switch: safe to call while signed out
+  const lib = which === "lib";
+  $("tab-add").setAttribute("aria-selected", String(!lib));
+  $("tab-lib").setAttribute("aria-selected", String(lib));
+  $("pane-add").hidden = lib;
+  $("pane-lib").hidden = !lib;
+}
+
+function tab(which) {
+  setTab(which);
+  if ($("app").hidden) return;          // signed out: nothing to load or poll
+  if (which === "lib") loadLibrary(libLoaded);   // quiet refresh when we have a listing
+  else poll();
+}
+$("tab-add").onclick = () => tab("add");
+$("tab-lib").onclick = () => tab("lib");
+document.querySelector(".tabs").addEventListener("keydown", e => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const next = $("pane-add").hidden ? "add" : "lib";
+  tab(next);
+  $(next === "add" ? "tab-add" : "tab-lib").focus();
+});
+
+// ---- library ----
+const GB = n => n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.round(n / 1e3) + " KB";
+const mmss = s => { s = Math.round(s || 0); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+let libLoaded = false, libData = {albums: [], trash: [], trash_days: 3}, openAlbum = null;
+let libBusy = null;                     // in-flight listing, so refreshes join instead of dropping
+const trackCache = new Map();
+const acting = new Set();               // keys of in-flight mutations, so a re-render can't re-enable them
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function libNotice(msg, tone) {         // tone: "ok" (default) | "bad" | "wait"
+  $("libnotice").textContent = msg || "";
+  $("libnotice").style.color = tone === "bad" ? "var(--bad)" : tone === "wait" ? "var(--muted)" : "var(--ok)";
+}
+
+function art(album) {
+  if (!album.cover) return `<span class="art blank" aria-hidden="true">♪</span>`;
+  return `<img class="art" loading="lazy" alt="" src="${API}library/cover?album=${encodeURIComponent(album.name)}">`;
+}
+
+// Days shown from the exact expiry so a fresh delete reads "3 days", and the
+// last day reads "less than a day" rather than "next cleanup".
+function countsDown(e) {
+  if (!e.expires_at) return {text: "Age unknown", soon: false};
+  const left = (e.expires_at - Date.now() / 1000) / 86400;
+  if (left <= 0) return {text: "Deletes at the next cleanup", soon: true};
+  if (left < 1) return {text: "Less than a day left", soon: true};
+  const d = Math.ceil(left);
+  return {text: `Deletes in ${plural(d, "day", "days")}`, soon: d <= 1};
+}
+
+function renderLibrary() {
+  const q = $("q").value.trim().toLowerCase();
+  const shown = q ? libData.albums.filter(a =>
+    (a.name + " " + a.album + " " + a.artist).toLowerCase().includes(q)) : libData.albums;
+
+  $("libcount").textContent = libData.albums.length ? libData.albums.length : "";
+  $("albums").innerHTML = shown.map(a => {
+    const sub = [plural(a.tracks, "track", "tracks"), GB(a.size), a.formats.join("/")]
+      .filter(Boolean).join(" · ");
+    const open = openAlbum === a.name;
+    const label = a.album || a.name;
+    const key = "album:" + a.name;
+    return `<li class="row" data-album="${esc(a.name)}">
+      ${art(a)}
+      <div><div class="name">${esc(label)}</div>
+        <div class="sub">${esc(a.artist || "Unknown artist")} · ${esc(sub)}</div></div>
+      <div class="acts">
+        <button class="btn" data-act="tracks" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} tracks in ${esc(label)}">${open ? "Hide" : "Tracks"}</button>
+        <button class="btn danger" data-act="del-album" aria-label="Remove ${esc(label)} from the library"${acting.has(key) ? " disabled" : ""}>Remove</button>
+      </div></li>
+      ${open ? `<li class="trackrow"><ul class="tracks" data-tracks="${esc(a.name)}"><li class="loading">Loading tracks…</li></ul></li>` : ""}`;
+  }).join("") || `<li class="empty">${q ? "No album matches that." : "Your library is empty."}</li>`;
+
+  const t = libData.trash;
+  $("liblede").textContent = `Everything in your library. Removing an album or song sends it to the trash, where it can be restored for ${libData.trash_days} days.`;
+  $("trashnote").textContent = t.length
+    ? `Anything here is deleted for good after ${libData.trash_days} days.`
+    : "";
+  $("trash").innerHTML = t.map(e => {
+    const c = countsDown(e);
+    const where = [e.kind === "track" && e.album ? `from ${e.album}` : plural(e.files || 0, "file", "files"),
+                   GB(e.size || 0)].filter(Boolean).join(" · ");
+    const key = "trash:" + e.id;
+    return `<li class="row" data-tid="${esc(e.id)}">
+      <span class="art" aria-hidden="true">${e.kind === "track" ? "♪" : "▤"}</span>
+      <div><div class="name">${esc(e.name)}</div>
+        <div class="sub">${esc(where)}</div>
+        <div class="expiry${c.soon ? " soon" : ""}">${esc(c.text)}</div></div>
+      <div class="acts">
+        <button class="btn" data-act="restore" aria-label="Restore ${esc(e.name)}"${acting.has(key) ? " disabled" : ""}>Restore</button>
+        <button class="btn danger" data-act="purge" aria-label="Delete ${esc(e.name)} forever"${acting.has(key) ? " disabled" : ""}>Delete forever</button>
+      </div></li>`;
+  }).join("") || `<li class="empty">Nothing in the trash.</li>`;
+
+  if (openAlbum) fillTracks(openAlbum);
+
+  $("libfoot").innerHTML = libData.albums.length
+    ? `Files live in <code>F:\\Nathan\\Music</code>; removed items wait in <code>F:\\Nathan\\Music-trash</code>.`
+    : "";
+}
+
+function loadLibrary(quiet) {
+  if (libBusy) return libBusy;          // join the in-flight read rather than drop the refresh
+  if (!quiet) $("albums").innerHTML = `<li class="empty">Reading your library…</li>`;
+  libBusy = (async () => {
+    try {
+      libData = await api("library", {signal: AbortSignal.timeout(60000)});
+      libLoaded = true;
+      renderLibrary();
+    } catch (e) {
+      if (e.name !== "AbortError" && e.message !== "Signed out")
+        $("albums").innerHTML = `<li class="empty">Couldn't read the library: ${esc(e.message)}
+          <button class="link-btn" id="libretry">Try again</button></li>`;
+      const retry = $("libretry");
+      if (retry) retry.onclick = () => loadLibrary();
+    } finally { libBusy = null; }
+  })();
+  return libBusy;
+}
+
+async function fillTracks(album) {
+  const ul = document.querySelector(`[data-tracks="${CSS.escape(album)}"]`);
+  if (!ul) return;
+  let rows = trackCache.get(album);
+  if (!rows) {
+    try {
+      const d = await api(`library/album?name=${encodeURIComponent(album)}`, {signal: AbortSignal.timeout(30000)});
+      rows = d.tracks;
+      trackCache.set(album, rows);
+    } catch (e) {
+      ul.innerHTML = `<li class="loading">Couldn't list the tracks: ${esc(e.message)}</li>`;
+      return;
+    }
+  }
+  // Re-query: the list may have been re-rendered while the request was out.
+  const el = document.querySelector(`[data-tracks="${CSS.escape(album)}"]`);
+  if (!el) return;
+  el.innerHTML = rows.map(r => {
+    const key = `track:${album}:${r.name}`;
+    return `<li>
+    <span class="n">${r.disc > 1 ? r.disc + "-" : ""}${r.track ? String(r.track).padStart(2, "0") : "–"}</span>
+    <span class="t">${esc(r.title)}${r.lyrics ? `<span class="lrc">lyrics</span>` : ""}</span>
+    <span class="d">${mmss(r.length)}</span>
+    <button class="btn danger" data-act="del-track" data-album="${esc(album)}" data-track="${esc(r.name)}"
+      aria-label="Remove ${esc(r.title)} from ${esc(album)}"${acting.has(key) ? " disabled" : ""}>Remove</button>
+  </li>`;
+  }).join("") || `<li class="loading">No audio files in that folder.</li>`;
+}
+
+$("q").oninput = renderLibrary;
+
+$("albums").onclick = async e => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const act = btn.dataset.act;
+  if (act === "del-track") {
+    const {album, track} = btn.dataset;
+    if (!confirm(`Remove “${track}” from “${album}”?\n\nIt goes to the trash. You can bring it back within ${libData.trash_days} days.`)) return;
+    return doAct("delete", {album, track}, `track:${album}:${track}`, btn);
+  }
+  const row = btn.closest("[data-album]");
+  if (!row) return;
+  const album = row.dataset.album;
+  if (act === "tracks") {
+    openAlbum = openAlbum === album ? null : album;
+    renderLibrary();
+    // Re-rendering replaces the node, so put focus back where the user left it.
+    document.querySelector(`[data-album="${CSS.escape(album)}"] [data-act="tracks"]`)?.focus();
+    return;
+  }
+  if (act === "del-album") {
+    const meta = libData.albums.find(a => a.name === album);
+    const what = meta ? `${meta.album || album}${meta.artist ? " — " + meta.artist : ""}` : album;
+    if (!confirm(`Remove “${what}” from your library?\n\n${plural(meta ? meta.tracks : 0, "track", "tracks")} · ${GB(meta ? meta.size : 0)}\n\nIt goes to the trash. You can bring it back within ${libData.trash_days} days.`)) return;
+    await doAct("delete", {album}, "album:" + album, btn);
+  }
+};
+
+$("trash").onclick = async e => {
+  const btn = e.target.closest("button[data-act]");
+  const row = e.target.closest("[data-tid]");
+  if (!btn || !row) return;
+  const id = row.dataset.tid;
+  const entry = libData.trash.find(x => x.id === id);
+  const name = entry ? entry.name : "this item";
+  if (btn.dataset.act === "restore") return doAct("restore", {id}, "trash:" + id, btn);
+  if (btn.dataset.act === "purge") {
+    if (!confirm(`Delete “${name}” for good?\n\nThis removes the files from disk and cannot be undone.`)) return;
+    return doAct("purge", {id}, "trash:" + id, btn);
+  }
+};
+
+async function doAct(kind, body, key, btn) {
+  if (acting.has(key)) return;
+  acting.add(key);
+  if (btn) btn.disabled = true;
+  const pending = kind === "delete" ? "Moving to the trash…"
+    : kind === "restore" ? "Restoring…" : "Deleting…";
+  libNotice(pending, "wait");
+  try {
+    const r = await api(`library/${kind}`, {method: "POST", json: body});
+    trackCache.clear();
+    // The server rescans before answering, which can take a while on a big
+    // library. Say so, then refresh.
+    libNotice(kind === "delete" ? "Removed. Waiting for Navidrome to rescan…" : pending, "wait");
+    await loadLibrary(true);
+    libNotice(r.note + "." + (r.warning ? " " + r.warning : ""), r.warning ? "bad" : "ok");
+  } catch (e) {
+    libNotice(e.message, "bad");
+  } finally {
+    acting.delete(key);
+    if (btn) btn.disabled = false;
+    renderLibrary();   // re-enable anything a re-render reintroduced
+  }
+}
+
+async function poll() {
+  clearTimeout(timer);
+  if ($("app").hidden || $("pane-add").hidden) return;   // signed out, or on the Library tab
+  const before = state.drops.filter(d => d.status === "done").length;
+  try {
+    state = await api("status");
+    render();
+  } catch (e) {
+    // Keep polling through a blip, but stop once the session is gone.
+    if ($("app").hidden) return;
+    timer = setTimeout(poll, 5000);
+    return;
+  }
+  if ($("app").hidden || $("pane-add").hidden) return;
+  // A finished import means the library changed: refresh the tab on next visit.
+  if (state.drops.filter(d => d.status === "done").length !== before) libLoaded = false;
+  timer = setTimeout(poll, state.drops.some(d => !["done", "error"].includes(d.status)) || reading.size ? 2000 : 10000);
+}
+// The server put the session and the import list in the page, so the first
+// paint is already the finished screen. Fall back to asking if it didn't.
+const BOOT = window.BOOT;
+if (BOOT) {
+  if (BOOT.status) state = BOOT.status;
+  show(BOOT.user, !!BOOT.status);
+  // Served from the offline copy (older than a few seconds): refresh now.
+  if (Date.now() / 1000 - BOOT.t > 5) api("me").then(r => show(r.user)).catch(() => {});
+} else api("me").then(r => show(r.user)).catch(() => show(null));
+if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+</script>
+</body>
+</html>
