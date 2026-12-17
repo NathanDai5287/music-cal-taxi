@@ -394,14 +394,16 @@ async function runRip(id, job, url, outDir) {
 
     let done = null;
     let pollErrs = 0;
+    let kickbacks = 0;
     for (let i = 0; i < 2400; i++) {
       await sleep(1500);
       if (bail()) return finish(job, 'canceled');
+      const currentId = jobId;
       try {
         done = await page.evaluate(async (jid) => {
           const resp = await fetch(`/dl/${encodeURIComponent(jid)}`);
           return resp.json();
-        }, jobId);
+        }, currentId);
         pollErrs = 0;
       } catch {
         pollErrs += 1;
@@ -409,17 +411,44 @@ async function runRip(id, job, url, outDir) {
         continue;
       }
       if (done) {
-        if (done.friendlyStatus) job.detail = String(done.friendlyStatus).slice(0, 120);
         if (done.current?.name) job.name = done.current.name;
         if (done.current?.artist) job.artist = done.current.artist;
         if (done.service) job.service = done.service;
-        if (done.status === 'done' || done.status === 'error') break;
+        if (typeof done.percent === 'number' && Number.isFinite(done.percent)) {
+          const pct = Math.round(done.percent);
+          const base = done.friendlyStatus || 'Ripping';
+          job.detail = `${String(base).slice(0, 100)} (${pct}%)`;
+        } else if (done.friendlyStatus) {
+          job.detail = String(done.friendlyStatus).slice(0, 120);
+        }
+        if (done.status === 'done') break;
+        if (done.status === 'error') {
+          if (done.kickback === true && kickbacks < 3) {
+            kickbacks += 1;
+            console.log(`[riper] job ${id} got kickback #${kickbacks}, waiting for restarted id`);
+            job.detail = 'Server requested retry, restarting…';
+            apiError = null;
+            for (let w = 0; w < 60 && jobId === currentId && !apiError; w++) {
+              await sleep(1000);
+              if (bail()) return finish(job, 'canceled');
+              if (w === 12 || w === 24) await nudgeBotCheck(page);
+            }
+            if (apiError) throw new Error(apiError);
+            if (jobId !== currentId) {
+              done = null;
+              continue;
+            }
+          }
+          console.error(`[riper] job ${id} backend error payload:`, JSON.stringify(done));
+          break;
+        }
       }
     }
     if (!done || done.status !== 'done') {
-      throw new Error(done && done.status === 'error'
-        ? `the download failed: ${done.friendlyStatus || 'unknown error'}`
-        : 'the download timed out');
+      const reason = done && done.status === 'error'
+        ? (done.message || done.error || done.friendlyStatus || 'unknown error')
+        : null;
+      throw new Error(reason ? `the download failed: ${reason}` : 'the download timed out');
     }
     if (!done.url || typeof done.url !== 'string') {
       throw new Error('the ripper finished without a download link');
