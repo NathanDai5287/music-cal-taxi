@@ -31,6 +31,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 const MAX_FILE_BYTES = Number(process.env.IMPORTER_MAX_FILE_BYTES || 5 * 1024 ** 3);
 const DOWNLOAD_TIMEOUT_MS = Number(process.env.RIPPER_DOWNLOAD_TIMEOUT_MS || 20 * 60 * 1000);
 const JOB_TTL_MS = 60 * 60 * 1000;
+const MAX_ALBUM_TRACKS = 100;
 const CHANNEL = process.env.RIPPER_CHANNEL || (fs.existsSync(systemChrome()) ? 'chrome' : '');
 
 const TERMINAL = new Set(['done', 'error', 'canceled']);
@@ -90,6 +91,92 @@ export function isAllowedStreamUrl(raw) {
   let host = u.hostname.toLowerCase().replace(/\.$/, '');
   if (host.startsWith('www.')) host = host.slice(4);
   return ALLOWED_STREAM_SUFFIXES.some((s) => host === s || host.endsWith('.' + s));
+}
+
+export function cleanErrorMessage(raw) {
+  if (!raw) return 'unknown error';
+  return String(raw)
+    .replace(/<sup[^>]*>[\s\S]*?<\/sup>/gi, '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim() || 'unknown error';
+}
+
+export function isAlbumUrl(raw) {
+  let u;
+  try { u = new URL(raw); } catch { return false; }
+  const host = u.hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+  const p = u.pathname.toLowerCase();
+  if (host.startsWith('music.amazon.') || host === 'amazonmusic.com') {
+    return /\/albums\/[a-z0-9]+/i.test(p) && !u.searchParams.has('trackAsin') && !p.includes('/tracks/');
+  }
+  if (host.endsWith('spotify.com')) {
+    return /^\/(intl-[a-z-]+\/)?(album|playlist)\/[a-z0-9]+/i.test(p);
+  }
+  if (host === 'music.apple.com' || host === 'itunes.apple.com') {
+    return p.includes('/album/') && !u.searchParams.has('i');
+  }
+  if (host.endsWith('tidal.com')) {
+    return /\/(album|playlist)\/[a-z0-9-]+/i.test(p);
+  }
+  if (host === 'deezer.com' || host.includes('deezer.')) {
+    return /\/(album|playlist)\/\d+/i.test(p);
+  }
+  if (host.endsWith('qobuz.com')) {
+    return p.includes('/album/');
+  }
+  return false;
+}
+
+export function normalizeTrackLinks(albumUrl, candidates) {
+  let base;
+  try { base = new URL(albumUrl); } catch { return []; }
+  const host = base.hostname.toLowerCase().replace(/\.$/, '').replace(/^www\./, '');
+  const seen = new Set();
+  const out = [];
+
+  for (const item of candidates || []) {
+    if (!item || typeof item.href !== 'string') continue;
+    let u;
+    try { u = new URL(item.href, albumUrl); } catch { continue; }
+    let canonical = null;
+
+    if (host.startsWith('music.amazon.') || host === 'amazonmusic.com') {
+      const mTrack = u.pathname.match(/\/tracks\/([A-Z0-9]{8,14})/i);
+      const asin = (mTrack && mTrack[1]) || u.searchParams.get('trackAsin');
+      if (asin && /^[A-Z0-9]{8,14}$/i.test(asin)) {
+        canonical = `${base.origin}/tracks/${asin}`;
+      }
+    } else if (host.endsWith('spotify.com')) {
+      const m = u.pathname.match(/\/track\/([A-Za-z0-9]+)/);
+      if (m) canonical = `https://open.spotify.com/track/${m[1]}`;
+    } else if (host === 'music.apple.com' || host === 'itunes.apple.com') {
+      const trackId = u.searchParams.get('i');
+      if (trackId && /^\d+$/.test(trackId) && u.pathname.includes('/album/')) {
+        canonical = `${u.origin}${u.pathname}?i=${trackId}`;
+      }
+    } else if (host.endsWith('tidal.com')) {
+      const m = u.pathname.match(/\/track\/(\d+)/);
+      if (m) canonical = `https://tidal.com/browse/track/${m[1]}`;
+    } else if (host === 'deezer.com' || host.includes('deezer.')) {
+      const m = u.pathname.match(/\/track\/(\d+)/);
+      if (m) canonical = `https://www.deezer.com/track/${m[1]}`;
+    } else if (host.endsWith('qobuz.com')) {
+      if (u.pathname.includes('/track/')) canonical = `${u.origin}${u.pathname}`;
+    }
+
+    if (!canonical || seen.has(canonical) || !isAllowedStreamUrl(canonical)) continue;
+    seen.add(canonical);
+    const title = String(item.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    out.push({ url: canonical, title });
+    if (out.length >= MAX_ALBUM_TRACKS) break;
+  }
+  return out;
 }
 
 export function validateOutDir(outDir, workRoot = WORK_ROOT) {
@@ -335,19 +422,76 @@ export async function streamToFile(fileUrl, outDir, job, opts = {}) {
   throw lastErr;
 }
 
-async function runRip(id, job, url, outDir) {
+async function extractAlbumTracks(ctx, albumUrl, job) {
   const bail = () => job.aborted;
-  if (bail()) return finish(job, 'canceled');
+  const page = await ctx.newPage();
+  job.page = page;
+  try {
+    if (bail()) return [];
+    await page.goto(albumUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    if (bail()) return [];
 
-  const ctx = await ensureBrowser();
-  if (bail()) return finish(job, 'canceled');
+    const collectFromDom = () => page.evaluate(() => {
+      const out = [];
+      const visit = (root) => {
+        for (const a of root.querySelectorAll('a[href]')) {
+          const href = a.href || a.getAttribute('href') || '';
+          const title = (a.textContent || a.getAttribute('aria-label') || a.getAttribute('title') || '').trim();
+          out.push({ href, title });
+        }
+        for (const el of root.querySelectorAll('*')) {
+          if (el.shadowRoot) visit(el.shadowRoot);
+        }
+      };
+      visit(document);
+      return out;
+    });
+
+    // Wait up to 12s for SPA tracklist to populate, then scroll to trigger any lazy rows.
+    let tracks = [];
+    for (let i = 0; i < 12; i++) {
+      if (bail()) return [];
+      await sleep(1000);
+      const raw = await collectFromDom().catch(() => []);
+      tracks = normalizeTrackLinks(albumUrl, raw);
+      if (tracks.length >= 2) break;
+    }
+
+    if (tracks.length >= 2 && !bail()) {
+      // Scroll through the page once so virtualized/long album lists load all tracks.
+      for (let s = 0; s < 5; s++) {
+        await page.evaluate(() => window.scrollBy(0, 900)).catch(() => {});
+        await sleep(500);
+        if (bail()) return [];
+        const raw = await collectFromDom().catch(() => []);
+        const merged = normalizeTrackLinks(albumUrl, [
+          ...tracks.map((t) => ({ href: t.url, title: t.title })),
+          ...raw,
+        ]);
+        if (merged.length === tracks.length && s >= 1) break;
+        tracks = merged;
+      }
+    }
+    return tracks;
+  } catch (e) {
+    console.warn(`[riper] could not extract album tracklist for ${albumUrl}:`, e && e.message || e);
+    return [];
+  } finally {
+    await page.close().catch(() => {});
+    job.page = null;
+  }
+}
+
+async function ripSingle(ctx, id, job, targetUrl, destDir, labelPrefix = '') {
+  const bail = () => job.aborted;
+  if (bail()) throw new Error('canceled');
 
   const page = await ctx.newPage();
   job.page = page;
   if (bail()) {
     await page.close().catch(() => {});
     job.page = null;
-    return finish(job, 'canceled');
+    throw new Error('canceled');
   }
 
   let jobId = null;
@@ -361,31 +505,31 @@ async function runRip(id, job, url, outDir) {
         if (j && j.success && typeof j.id === 'string' && JOB_ID_RE.test(j.id)) {
           jobId = j.id;
         } else if (j && j.success === false && j.error) {
-          apiError = String(j.error);
+          apiError = cleanErrorMessage(j.error);
         }
       }
     } catch {}
   });
 
   try {
-    job.detail = 'Opening ripper page';
+    job.detail = `${labelPrefix}Opening ripper page`;
     await page.goto(SITE, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    if (bail()) return finish(job, 'canceled');
+    if (bail()) throw new Error('canceled');
 
     await page.waitForSelector('#dl-input', { timeout: 30000 });
-    if (bail()) return finish(job, 'canceled');
+    if (bail()) throw new Error('canceled');
 
     await page.waitForFunction(() => Boolean(window.turnstile), null, { timeout: 25000 }).catch(() => {});
-    if (bail()) return finish(job, 'canceled');
+    if (bail()) throw new Error('canceled');
 
-    job.detail = 'Submitting link';
-    await page.fill('#dl-input', url);
+    job.detail = `${labelPrefix}Submitting link`;
+    await page.fill('#dl-input', targetUrl);
     await page.uncheck('#external').catch(() => {});   // serve the file directly, no third-party host
     await page.click('#dl-button');
 
     for (let i = 0; i < 90 && !jobId && !apiError; i++) {
       await sleep(1000);
-      if (bail()) return finish(job, 'canceled');
+      if (bail()) throw new Error('canceled');
       if (i === 12 || i === 24 || i === 40) await nudgeBotCheck(page);
     }
     if (apiError) throw new Error(apiError);
@@ -397,7 +541,7 @@ async function runRip(id, job, url, outDir) {
     let kickbacks = 0;
     for (let i = 0; i < 2400; i++) {
       await sleep(1500);
-      if (bail()) return finish(job, 'canceled');
+      if (bail()) throw new Error('canceled');
       const currentId = jobId;
       try {
         done = await page.evaluate(async (jid) => {
@@ -411,26 +555,28 @@ async function runRip(id, job, url, outDir) {
         continue;
       }
       if (done) {
-        if (done.current?.name) job.name = done.current.name;
-        if (done.current?.artist) job.artist = done.current.artist;
+        if (!labelPrefix) {
+          if (done.current?.name) job.name = done.current.name;
+          if (done.current?.artist) job.artist = done.current.artist;
+        }
         if (done.service) job.service = done.service;
         if (typeof done.percent === 'number' && Number.isFinite(done.percent)) {
           const pct = Math.round(done.percent);
           const base = done.friendlyStatus || 'Ripping';
-          job.detail = `${String(base).slice(0, 100)} (${pct}%)`;
+          job.detail = `${labelPrefix}${String(base).slice(0, 90)} (${pct}%)`;
         } else if (done.friendlyStatus) {
-          job.detail = String(done.friendlyStatus).slice(0, 120);
+          job.detail = `${labelPrefix}${String(done.friendlyStatus).slice(0, 100)}`;
         }
         if (done.status === 'done') break;
         if (done.status === 'error') {
           if (done.kickback === true && kickbacks < 3) {
             kickbacks += 1;
             console.log(`[riper] job ${id} got kickback #${kickbacks}, waiting for restarted id`);
-            job.detail = 'Server requested retry, restarting…';
+            job.detail = `${labelPrefix}Server requested retry, restarting…`;
             apiError = null;
             for (let w = 0; w < 60 && jobId === currentId && !apiError; w++) {
               await sleep(1000);
-              if (bail()) return finish(job, 'canceled');
+              if (bail()) throw new Error('canceled');
               if (w === 12 || w === 24) await nudgeBotCheck(page);
             }
             if (apiError) throw new Error(apiError);
@@ -446,7 +592,7 @@ async function runRip(id, job, url, outDir) {
     }
     if (!done || done.status !== 'done') {
       const reason = done && done.status === 'error'
-        ? (done.message || done.error || done.friendlyStatus || 'unknown error')
+        ? cleanErrorMessage(done.message || done.error || done.friendlyStatus || 'unknown error')
         : null;
       throw new Error(reason ? `the download failed: ${reason}` : 'the download timed out');
     }
@@ -454,29 +600,111 @@ async function runRip(id, job, url, outDir) {
       throw new Error('the ripper finished without a download link');
     }
 
-    job.name = done.current?.name || job.name;
-    job.artist = done.current?.artist || job.artist;
-    job.service = done.service || job.service;
-    job.detail = 'Downloading file';
-
+    job.detail = `${labelPrefix}Downloading file`;
     const fileUrl = new URL(done.url, SITE).href;
-    if (bail()) return finish(job, 'canceled');
-    const file = await streamToFile(fileUrl, outDir, job);
+    if (bail()) throw new Error('canceled');
+    const file = await streamToFile(fileUrl, destDir, job);
     if (bail()) {
       fs.rmSync(file, { force: true });
-      return finish(job, 'canceled');
+      throw new Error('canceled');
     }
-    finish(job, 'done', { file, detail: null });
+    return {
+      file,
+      name: done.current?.name || '',
+      artist: done.current?.artist || '',
+      service: done.service || job.service,
+    };
+  } finally {
+    await page.close().catch(() => {});
+    job.page = null;
+  }
+}
+
+async function runRip(id, job, url, outDir) {
+  const bail = () => job.aborted;
+  if (bail()) return finish(job, 'canceled');
+
+  try {
+    const ctx = await ensureBrowser();
+    if (bail()) return finish(job, 'canceled');
+
+    try {
+      const res = await ripSingle(ctx, id, job, url, outDir);
+      if (res.name) job.name = res.name;
+      if (res.artist) job.artist = res.artist;
+      if (res.service) job.service = res.service;
+      return finish(job, 'done', { file: res.file, files: [res.file], detail: null });
+    } catch (albumErr) {
+      if (bail()) return finish(job, 'canceled');
+      if (!isAlbumUrl(url)) throw albumErr;
+
+      console.warn(`[riper] job ${id} full-album rip failed (${albumErr.message}); attempting track-by-track fallback`);
+      job.detail = 'Album rip failed — fetching track list…';
+      job.bytesDone = 0;
+      job.bytesTotal = 0;
+
+      const tracks = await extractAlbumTracks(ctx, url, job);
+      if (bail()) return finish(job, 'canceled');
+      if (tracks.length < 2) {
+        console.warn(`[riper] job ${id} fallback found ${tracks.length} tracks; keeping original error`);
+        throw albumErr;
+      }
+
+      console.log(`[riper] job ${id} fallback found ${tracks.length} tracks; ripping individually`);
+      job.filesTotal = tracks.length;
+      job.filesDone = 0;
+
+      const succeeded = [];
+      const failed = [];
+      for (let i = 0; i < tracks.length; i++) {
+        if (bail()) return finish(job, 'canceled');
+        const track = tracks[i];
+        const prefix = `Track ${i + 1}/${tracks.length}: `;
+        const subDir = path.join(outDir, `track_${String(i + 1).padStart(3, '0')}`);
+        fs.mkdirSync(subDir, { recursive: true });
+        job.bytesDone = 0;
+        job.bytesTotal = 0;
+        job.detail = `${prefix}${track.title || 'starting…'}`;
+        try {
+          const res = await ripSingle(ctx, id, job, track.url, subDir, prefix);
+          succeeded.push(res.file);
+          if (!job.artist && res.artist) job.artist = res.artist;
+        } catch (trackErr) {
+          if (bail()) return finish(job, 'canceled');
+          const label = track.title || `Track ${i + 1}`;
+          console.warn(`[riper] job ${id} track ${i + 1}/${tracks.length} (${label}) failed: ${trackErr.message}`);
+          failed.push(label);
+        }
+        job.filesDone = i + 1;
+        if (i + 1 < tracks.length && !bail()) await sleep(2000);
+      }
+
+      if (bail()) return finish(job, 'canceled');
+      if (!succeeded.length) {
+        throw new Error(`album rip and all ${tracks.length} track retries failed (${albumErr.message})`);
+      }
+
+      let warning = null;
+      if (failed.length) {
+        const preview = failed.slice(0, 3).join(', ') + (failed.length > 3 ? ` (+${failed.length - 3} more)` : '');
+        warning = `Skipped ${failed.length} failed ${failed.length === 1 ? 'track' : 'tracks'}: ${preview}`;
+      }
+      return finish(job, 'done', {
+        file: succeeded[0],
+        files: succeeded,
+        warning,
+        detail: null,
+        filesDone: tracks.length,
+        filesTotal: tracks.length,
+      });
+    }
   } catch (e) {
     if (bail()) {
       finish(job, 'canceled');
     } else {
       console.error(`[riper] job ${id} failed:`, e && e.stack || e);
-      finish(job, 'error', { error: String(e && e.message || e) });
+      finish(job, 'error', { error: cleanErrorMessage(e && e.message || e) });
     }
-  } finally {
-    await page.close().catch(() => {});
-    job.page = null;
   }
 }
 
@@ -555,7 +783,8 @@ export function createServer(opts = {}) {
         const job = {
           id, url, outDir: safeDir, status: 'running', aborted: false,
           page: null, ac: new AbortController(), detail: 'Queued',
-          bytesDone: 0, bytesTotal: 0, finishedAt: null,
+          bytesDone: 0, bytesTotal: 0, filesDone: 0, filesTotal: 0,
+          files: null, warning: null, finishedAt: null,
         };
         jobs.set(id, job);
         enqueueRip(() => ripRunner(id, job, url, safeDir)).catch((e) => {
@@ -579,12 +808,16 @@ export function createServer(opts = {}) {
         return send(200, {
           status: job.status,
           file: job.file,
+          files: job.files,
           name: job.name,
           artist: job.artist,
           service: job.service,
           detail: job.detail,
           bytesDone: job.bytesDone,
           bytesTotal: job.bytesTotal,
+          filesDone: job.filesDone,
+          filesTotal: job.filesTotal,
+          warning: job.warning,
           error: job.error,
         });
       }

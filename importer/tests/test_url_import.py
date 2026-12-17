@@ -397,6 +397,27 @@ class TestEndToEndAsync(unittest.IsolatedAsyncioTestCase):
             os.makedirs(out_dir, exist_ok=True)
             if "slow" in body["url"]:
                 rip_jobs[jid] = {"status": "running", "detail": "Waiting for bot check"}
+            elif "multi" in body["url"]:
+                # Simulate track-by-track album fallback returning multiple files + partial warning
+                t1_dir = os.path.join(out_dir, "track_001")
+                t2_dir = os.path.join(out_dir, "track_002")
+                os.makedirs(t1_dir, exist_ok=True)
+                os.makedirs(t2_dir, exist_ok=True)
+                f1 = os.path.join(t1_dir, "t1.flac")
+                f2 = os.path.join(t2_dir, "t2.flac")
+                with open(f1, "wb") as f:
+                    f.write(_fake_flac_bytes(title="Track One", artist="Hurwitz", album="La La Land"))
+                with open(f2, "wb") as f:
+                    f.write(_fake_flac_bytes(title="Track Two", artist="Hurwitz", album="La La Land"))
+                rip_jobs[jid] = {
+                    "status": "done",
+                    "file": f1,
+                    "files": [f1, f2],
+                    "filesDone": 3,
+                    "filesTotal": 3,
+                    "warning": "Skipped 1 failed track: City Of Stars (Humming)",
+                    "service": "amazon",
+                }
             else:
                 # Single-track raw FLAC (not a zip!) to verify non-zip rip handling
                 fp = os.path.join(out_dir, "ripped.flac")
@@ -530,6 +551,29 @@ class TestEndToEndAsync(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(r.status, 200)
                 r = await s.get(base + f"api/jobs/{jid}", headers=H)
                 self.assertEqual(r.status, 404)
+
+                # Multi-file streaming fallback returns multiple tracks + partial warning
+                r = await s.post(
+                    base + "api/import/url",
+                    json={"url": "https://music.amazon.com/albums/multi123"},
+                    headers=H,
+                )
+                self.assertEqual(r.status, 200)
+                multi_id = (await r.json())["job_id"]
+                multi_events = []
+                async with s.get(base + f"api/jobs/{multi_id}/events", headers=H) as er:
+                    async for raw_line in er.content:
+                        line = raw_line.decode().strip()
+                        if line.startswith("data: "):
+                            multi_events.append(json.loads(line[6:]))
+                self.assertEqual(multi_events[-1]["status"], "done")
+                self.assertIn("Skipped 1 failed track", multi_events[-1]["error"])
+                self.assertTrue(
+                    os.path.exists(os.path.join(os.environ["LIBRARY"], "La La Land - Hurwitz", "01. Track One.flac"))
+                )
+                self.assertTrue(
+                    os.path.exists(os.path.join(os.environ["LIBRARY"], "La La Land - Hurwitz", "01. Track Two.flac"))
+                )
 
                 # Submit slow streaming rip and cancel it -> must propagate DELETE to ripper!
                 r = await s.post(

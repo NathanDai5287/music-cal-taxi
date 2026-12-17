@@ -6,9 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  cleanErrorMessage,
   createServer,
+  isAlbumUrl,
   isAllowedStreamUrl,
   isPublicIp,
+  normalizeTrackLinks,
   pickFilename,
   streamToFile,
   validateOutDir,
@@ -210,4 +213,32 @@ test('HTTP server enforces bearer auth, Origin check, outDir confinement, 400/40
     srv.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('cleanErrorMessage strips doubledouble HTML markup cleanly', () => {
+  const raw = 'An extractor error occured. Report this request ID <code>jo1QMSU</code> AND <b>the URL in text</b>.<sup><a href="/stats/" target="_blank">click here</a></sup>';
+  const clean = cleanErrorMessage(raw);
+  assert.equal(clean, 'An extractor error occured. Report this request ID jo1QMSU AND the URL in text .');
+  assert.equal(clean.includes('<'), false);
+});
+
+test('isAlbumUrl and normalizeTrackLinks identify album URLs and canonicalize track links', () => {
+  assert.equal(isAlbumUrl('https://music.amazon.com/albums/B01MYLDW20'), true);
+  assert.equal(isAlbumUrl('https://music.amazon.com/tracks/B01N3V7NW4'), false);
+  assert.equal(isAlbumUrl('https://music.amazon.com/albums/B01MYLDW20?trackAsin=B01N3V7NW4'), false);
+  assert.equal(isAlbumUrl('https://open.spotify.com/album/abc123'), true);
+  assert.equal(isAlbumUrl('https://open.spotify.com/track/abc123'), false);
+  assert.equal(isAlbumUrl('https://music.apple.com/us/album/la-la-land/1178532820'), true);
+  assert.equal(isAlbumUrl('https://music.apple.com/us/album/la-la-land/1178532820?i=1178533001'), false);
+
+  const amazonTracks = normalizeTrackLinks('https://music.amazon.com/albums/B01MYLDW20', [
+    { href: 'https://music.amazon.com/tracks/B01N3V7NW4?ref=abc', title: 'Another Day Of Sun' },
+    { href: 'https://music.amazon.com/tracks/B01N3V7NW4', title: 'Duplicate' },
+    { href: 'https://music.amazon.com/albums/B01MYLDW20?trackAsin=B01N3V7LN3', title: 'Someone In The Crowd' },
+    { href: 'https://music.amazon.com/artists/B001', title: 'Artist link' },
+  ]);
+  assert.deepEqual(amazonTracks, [
+    { url: 'https://music.amazon.com/tracks/B01N3V7NW4', title: 'Another Day Of Sun' },
+    { url: 'https://music.amazon.com/tracks/B01N3V7LN3', title: 'Someone In The Crowd' },
+  ]);
 });

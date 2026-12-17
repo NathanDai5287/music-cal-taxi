@@ -529,6 +529,10 @@ function jobStatus(j) {
     case "validating": return {cls: "busy", text: "Checking the link", bar: -1};
     case "downloading":
       if (j.kind === "streaming") {
+        if (j.files_total > 1) {
+          const fpct = Math.min(100, Math.max(0, Math.round(100 * (j.files_done || 0) / j.files_total)));
+          return {cls: "busy", text: j.detail || `Downloading ${j.files_done} of ${j.files_total} tracks`, bar: fpct};
+        }
         const pct = totalBytes > 0 ? Math.min(100, Math.max(0, Math.round(100 * doneBytes / totalBytes))) : -1;
         const label = totalBytes > 0
           ? `Downloading ${size(doneBytes)} of ${size(totalBytes)}`

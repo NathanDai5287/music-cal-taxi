@@ -306,10 +306,11 @@ async def _run(env: Env, store: Store, job: Job) -> None:
             job.mode == "streaming"
             or (job.mode == "auto" and bool(streaming.match(raw_url)))
         )
+        rip_warn: str | None = None
         if is_streaming:
             if not streaming.match(raw_url):
                 raise ValueError("that link is not from a supported streaming service")
-            await _run_streaming(env, store, job, work, raw_url)
+            rip_warn = await _run_streaming(env, store, job, work, raw_url)
         else:
             await _run_direct(env, store, job, work, raw_url)
 
@@ -326,8 +327,9 @@ async def _run(env: Env, store: Store, job: Job) -> None:
 
         job._emit(status="rescanning", releases=releases, detail=None)
         store.save()
-        warn = await env.scan(job.creds)
-        job._emit(status="done", error=warn, canceling=False, detail=None)
+        scan_warn = await env.scan(job.creds)
+        warnings = [w for w in (rip_warn, scan_warn) if w]
+        job._emit(status="done", error="; ".join(warnings) if warnings else None, canceling=False, detail=None)
     except fetch.Canceled:
         job._emit(status="canceled", canceling=False, detail=None)
     except (ssrf.Reject, archive.ZipError, html_listing.ListingError, ValueError, riper_client.RipperError) as e:
@@ -366,7 +368,7 @@ async def _run_direct(env: Env, store: Store, job: Job, work: str, raw_url: str)
             raise ValueError("that link did not point to an audio file, zip archive, or file listing")
 
 
-async def _run_streaming(env: Env, store: Store, job: Job, work: str, raw_url: str) -> None:
+async def _run_streaming(env: Env, store: Store, job: Job, work: str, raw_url: str) -> str | None:
     job._emit(kind="streaming", status="downloading", files_total=1, detail="Starting ripper")
     store.save()
 
@@ -377,10 +379,14 @@ async def _run_streaming(env: Env, store: Store, job: Job, work: str, raw_url: s
             changes["title"] = f"{artist} — {st['name']}" if artist else st["name"]
         if st.get("detail"):
             changes["detail"] = str(st["detail"])[:120]
-        if st.get("bytesDone"):
+        if "bytesDone" in st and st.get("bytesDone") is not None:
             changes["bytes_done"] = int(st["bytesDone"])
-        if st.get("bytesTotal"):
+        if "bytesTotal" in st and st.get("bytesTotal") is not None:
             changes["bytes_total"] = int(st["bytesTotal"])
+        if st.get("filesTotal"):
+            changes["files_total"] = int(st["filesTotal"])
+        if "filesDone" in st and st.get("filesDone") is not None:
+            changes["files_done"] = int(st["filesDone"])
         if changes:
             job._emit(**changes)
 
@@ -390,22 +396,39 @@ async def _run_streaming(env: Env, store: Store, job: Job, work: str, raw_url: s
     if st.get("status") != "done":
         raise ValueError(st.get("error") or "the download did not finish")
 
-    ripped = st.get("file")
-    if not ripped or not isinstance(ripped, str):
-        raise ValueError("the ripper did not return a downloaded file")
-    real_work = os.path.realpath(work)
-    real_file = os.path.realpath(ripped)
-    if not real_file.startswith(real_work + os.sep) or not os.path.isfile(real_file):
-        raise ValueError("the ripper returned an invalid file path")
-
-    job._emit(files_done=1, detail=None)
-    kind = detect.detect("", os.path.basename(real_file), real_file)
-    if kind == detect.ARCHIVE:
-        await _collect_archive(job, work, real_file)
-    elif kind == detect.AUDIO:
-        _ensure_audio_ext(real_file, "")
+    raw_files = st.get("files")
+    if isinstance(raw_files, list) and raw_files:
+        candidates = [f for f in raw_files if isinstance(f, str)]
+    elif isinstance(st.get("file"), str):
+        candidates = [st["file"]]
     else:
+        candidates = []
+    if not candidates:
+        raise ValueError("the ripper did not return a downloaded file")
+
+    real_work = os.path.realpath(work)
+    valid_files: list[str] = []
+    for ripped in candidates:
+        real_file = os.path.realpath(ripped)
+        if not real_file.startswith(real_work + os.sep) or not os.path.isfile(real_file):
+            raise ValueError("the ripper returned an invalid file path")
+        valid_files.append(real_file)
+
+    job._emit(files_done=len(valid_files), files_total=max(job.files_total, len(valid_files)), detail=None)
+    extracted_any = False
+    for real_file in valid_files:
+        _check_cancel(job)
+        kind = detect.detect("", os.path.basename(real_file), real_file)
+        if kind == detect.ARCHIVE:
+            await _collect_archive(job, os.path.dirname(real_file), real_file)
+            extracted_any = True
+        elif kind == detect.AUDIO:
+            _ensure_audio_ext(real_file, "")
+            extracted_any = True
+    if not extracted_any:
         raise ValueError("the ripper did not produce a valid audio file or zip archive")
+    warning = st.get("warning")
+    return str(warning) if warning else None
 
 
 async def _collect_listing(http, job: Job, work: str, listing_path: str, base_url: str) -> None:
