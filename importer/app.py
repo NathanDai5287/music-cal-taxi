@@ -417,9 +417,19 @@ def import_drop(d: dict) -> list[dict]:
         releases = organize.scan(work)
         if not releases:
             raise ValueError("no audio files found in this drop")
+        summary = [
+            {
+                "folder": r.folder,
+                "album": r.tracks[0].album if r.tracks else r.folder,
+                "artist": r.tracks[0].album_artist if r.tracks else "",
+                "tracks": len(r.tracks),
+                "track_title": r.tracks[0].title if len(r.tracks) == 1 else "",
+            }
+            for r in releases
+        ]
         moves = organize.plan(releases, library=LIBRARY)
         organize.apply(moves, LIBRARY)
-        return [{"folder": r.folder, "tracks": len(r.tracks)} for r in releases]
+        return summary
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

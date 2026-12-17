@@ -1,7 +1,7 @@
 // Shows the last copy of the import page instantly (the tunnel can stall for
 // seconds), then refreshes the cached copy in the background. The page itself
 // re-fetches live status right away when it was served from this cache.
-const CACHE = "import-shell-v5";
+const CACHE = "import-shell-v6";
 const PAGE = new URL("./", self.location).href;
 
 self.addEventListener("install", e => {

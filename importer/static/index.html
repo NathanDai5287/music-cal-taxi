@@ -26,6 +26,8 @@
 *{box-sizing:border-box}
 html{background:var(--bg)}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 var(--font);-webkit-font-smoothing:antialiased}
+::selection{background:rgba(226,178,76,.28);color:var(--ink)}
+input{caret-color:var(--label)}
 a{color:inherit}
 button{font:inherit;color:inherit;cursor:pointer}
 :focus-visible{outline:2px solid var(--label);outline-offset:3px;border-radius:6px}
@@ -81,31 +83,49 @@ h1{font-size:44px;line-height:1.05;font-weight:700;letter-spacing:-.02em;margin:
 .linkform{display:flex;gap:10px;flex-wrap:wrap}
 .linkform input{flex:1;min-width:220px;padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;font-size:15px}
 .linkform input:focus{outline:none;border-color:var(--label)}
-.badge{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--label);border:1px solid var(--line);border-radius:5px;padding:1px 6px;margin-left:8px;vertical-align:2px}
 
 /* ---- queue ---- */
 .queue{margin-top:44px}
-.queue h3{font-size:15px;font-weight:600;color:var(--muted);margin:0 0 6px}
+.queuehead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:0 0 8px}
+.queuehead h2{font-size:15px;font-weight:600;color:var(--muted);margin:0}
+.queuehead small{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
 .items{list-style:none;margin:0;padding:0}
 .item>div{min-width:0}
 .drop>div{min-width:0}
 body{overflow-x:hidden}
-.item{display:grid;grid-template-columns:40px 1fr auto;gap:16px;align-items:start;padding:18px 0;border-top:1px solid var(--line)}
+.item{display:grid;grid-template-columns:48px 1fr auto;gap:16px;align-items:start;padding:16px 0;border-top:1px solid var(--line)}
 .item:first-child{border-top:0}
-.item .record{width:40px;height:40px;margin-top:2px}
+.item .thumb{position:relative;width:48px;height:48px;margin-top:1px}
+.item .record{width:48px;height:48px}
+.item .cover{width:48px;height:48px;border-radius:6px;object-fit:cover;display:block;background:var(--raised);border:1px solid var(--line);box-shadow:0 2px 6px rgba(0,0,0,.22)}
 .item.idle .record{opacity:.55}
 .item.failed .record{opacity:.35;filter:grayscale(1)}
-.title{font-weight:600;font-size:17px;word-break:break-word}
-.state{color:var(--muted);font-size:14px;margin-top:2px}
-.state.ok{color:var(--ok)}.state.bad{color:var(--bad)}
-.bar{height:4px;border-radius:2px;background:var(--line);margin-top:10px;overflow:hidden}
-.bar i{display:block;height:100%;width:0;background:var(--label);transition:width .4s}
+.item-body{min-width:0}
+.item-title{font-weight:600;font-size:16px;line-height:1.28;letter-spacing:-.01em;color:var(--ink);overflow-wrap:anywhere}
+.item-title .more{font-weight:500;font-size:13px;color:var(--muted);margin-left:6px;white-space:nowrap}
+.item-sub{color:var(--muted);font-size:14px;line-height:1.35;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item-meta{display:flex;flex-wrap:wrap;align-items:center;gap:0 7px;margin-top:6px;font-size:13px;line-height:1.4;color:var(--muted);font-variant-numeric:tabular-nums}
+.item-status{display:inline-flex;align-items:center;gap:6px;font-weight:500;color:var(--muted)}
+.item-status.ok{color:var(--ok)}
+.item-status.warn{color:var(--label)}
+.item-status.bad{color:var(--bad)}
+.item-status.live{color:var(--ink)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.sep{opacity:.45;user-select:none}
+.item-note{margin-top:5px;font-size:13px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.item-note.bad{color:var(--bad)}
+.item-note.warn{color:var(--label)}
+.bar{height:3px;border-radius:2px;background:var(--line);margin-top:9px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--label);transition:width .35s ease-out}
 .bar.indeterminate i{width:30%;animation:slide 1.2s ease-in-out infinite}
 @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
-.albums{margin:10px 0 0;padding:0;list-style:none}
-.albums li{font-size:15px;padding:2px 0}
-.albums small{color:var(--muted);font-size:13px;margin-left:6px;white-space:nowrap}
-.item .btn{padding:6px 12px;font-size:14px;font-weight:500}
+.albums{margin:8px 0 0;padding:0;list-style:none}
+.albums li{font-size:13px;line-height:1.45;color:var(--muted);padding:1px 0;font-variant-numeric:tabular-nums}
+.albums strong{font-weight:500;color:var(--ink)}
+.item-act{display:flex;align-items:center;padding-top:2px}
+.item .btn{padding:6px 12px;font-size:13px;font-weight:500;border-radius:8px}
+.item .btn.ghost{background:transparent;border-color:transparent;color:var(--muted);padding:6px 9px}
+.item .btn.ghost:hover,.item .btn.ghost:focus-visible{background:var(--surface);border-color:var(--line);color:var(--ink)}
 .empty{color:var(--muted);padding:18px 0;border-top:1px solid var(--line)}
 
 /* ---- tabs ---- */
@@ -146,7 +166,7 @@ body{overflow-x:hidden}
 .tracks .lrc{font-size:11px;color:var(--label);border:1px solid var(--line);border-radius:4px;padding:1px 5px;margin-left:6px;vertical-align:1px}
 .tracks .loading{color:var(--muted);font-size:14px;padding:10px 0}
 .trashhead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:44px 0 4px}
-.trashhead h3{margin:0;font-size:15px;font-weight:600;color:var(--muted)}
+.trashhead h2{margin:0;font-size:15px;font-weight:600;color:var(--muted)}
 .trashhead small{color:var(--muted);font-size:13px}
 .trash .row .art{display:grid;place-items:center;color:var(--muted);font-size:18px}
 .expiry{font-size:12px;color:var(--muted);margin-top:2px}
@@ -176,6 +196,10 @@ body{overflow-x:hidden}
   .row{grid-template-columns:44px 1fr;row-gap:8px}
   .row .art{width:44px;height:44px}
   .row .acts{grid-column:2;justify-content:flex-start;flex-wrap:wrap}
+  .item{grid-template-columns:44px 1fr;gap:12px 14px}
+  .item .thumb,.item .record,.item .cover{width:44px;height:44px}
+  .item-act{grid-column:2;padding-top:0}
+  .item .btn.ghost{padding-left:0}
   .tracks{margin-left:0}
   .tracks li{grid-template-columns:26px 1fr auto;row-gap:6px}
   .tracks .btn{grid-column:2;justify-self:start}
@@ -239,7 +263,7 @@ body{overflow-x:hidden}
     </section>
 
     <section class="queue">
-      <h3>Recent imports</h3>
+      <div class="queuehead"><h2>Recent imports</h2><small id="qcount"></small></div>
       <ul class="items" id="list" aria-live="polite"></ul>
     </section>
     </section>
@@ -255,7 +279,7 @@ body{overflow-x:hidden}
       <ul class="rowlist" id="albums"></ul>
 
       <div class="trashhead">
-        <h3>Trash</h3>
+        <h2>Trash</h2>
         <small id="trashnote"></small>
       </div>
       <ul class="rowlist trash" id="trash"></ul>
@@ -443,58 +467,257 @@ let urlEvents = {};                        // job id -> {es, retryTimer, attempt
 const size = n => n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
 
+const SERVICE_NAMES = {
+  amazon: "Amazon Music", amznmusic: "Amazon Music", spotify: "Spotify",
+  applemusic: "Apple Music", tidal: "Tidal", qobuz: "Qobuz", deezer: "Deezer",
+  soundcloud: "SoundCloud", napster: "Napster", beatport: "Beatport",
+  kkbox: "KKBOX", audius: "Audius", audiomack: "Audiomack",
+  yandex: "Yandex Music", pandora: "Pandora",
+};
+
+function serviceLabel(j) {
+  if (j.service && SERVICE_NAMES[j.service]) return SERVICE_NAMES[j.service];
+  try {
+    const h = new URL(j.source_url).hostname.toLowerCase().replace(/^www\./, "");
+    if (h.includes("amazon")) return "Amazon Music";
+    if (h.includes("spotify") || h === "spoti.fi") return "Spotify";
+    if (h.includes("apple.") || h === "apple.co") return "Apple Music";
+    if (h.includes("tidal") || h === "tdl.sh") return "Tidal";
+    if (h.includes("qobuz")) return "Qobuz";
+    if (h.includes("deezer") || h === "dzr.page.link") return "Deezer";
+    if (h.includes("soundcloud") || h === "snd.sc") return "SoundCloud";
+    if (h.includes("napster")) return "Napster";
+    if (h.includes("beatport")) return "Beatport";
+    if (h.includes("yandex")) return "Yandex Music";
+    if (h.includes("pandora")) return "Pandora";
+  } catch {}
+  if (j.kind === "archive") return "Archive link";
+  if (j.kind === "html") return "Directory listing";
+  if (j.kind === "audio") return "Direct audio";
+  return "Link";
+}
+
+function urlShort(raw) {
+  try {
+    const u = new URL(raw);
+    const p = decodeURIComponent(u.pathname).replace(/\/$/, "");
+    return u.hostname.replace(/^www\./, "") + (p && p !== "/" ? p : "");
+  } catch { return raw || ""; }
+}
+
+function urlFallbackTitle(j) {
+  const svc = serviceLabel(j);
+  try {
+    const p = new URL(j.source_url).pathname.toLowerCase();
+    if (svc !== "Link" && svc !== "Direct audio" && svc !== "Archive link" && svc !== "Directory listing") {
+      if (p.includes("/album")) return `${svc} album`;
+      if (p.includes("/playlist")) return `${svc} playlist`;
+      if (p.includes("/track")) return `${svc} track`;
+      return `${svc} import`;
+    }
+    const leaf = decodeURIComponent(p.split("/").filter(Boolean).pop() || "");
+    if (leaf) return leaf.replace(/\.(zip|flac|mp3|m4a|ogg|opus|wav|aiff|aac)$/i, "");
+  } catch {}
+  return svc;
+}
+
+function parseRelease(r) {
+  const folder = r.folder || "";
+  let album = r.album || r.title || "";
+  let artist = r.artist || "";
+  if ((!album || !artist) && folder.includes(" - ")) {
+    const cut = folder.lastIndexOf(" - ");
+    if (!album) album = folder.slice(0, cut).trim();
+    if (!artist) artist = folder.slice(cut + 3).trim();
+  }
+  return {
+    folder,
+    album: album || folder,
+    artist,
+    trackTitle: r.track_title || "",
+    tracks: Number(r.tracks) || 0,
+  };
+}
+
+function relTime(ts) {
+  if (!ts) return "";
+  const diff = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  if (diff < 45) return "Just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  const days = Math.floor(diff / 86400);
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${days}d ago`;
+  return new Date(ts * 1000).toLocaleDateString(undefined, {month: "short", day: "numeric"});
+}
+
+function fullTime(ts) {
+  return ts ? new Date(ts * 1000).toLocaleString() : "";
+}
+
+function headingFromReleases(releases, fallbackTitle, fallbackSub) {
+  const parsed = (releases || []).map(parseRelease).filter(r => r.album || r.folder);
+  if (parsed.length === 1) {
+    const r = parsed[0];
+    if (r.tracks === 1 && r.trackTitle) {
+      const subParts = [r.artist];
+      if (r.album && r.album.toLowerCase() !== r.trackTitle.toLowerCase()) subParts.push(r.album);
+      return {title: r.trackTitle, more: "", sub: subParts.filter(Boolean).join(" · "), coverFolder: r.folder, totalTracks: 1, extras: []};
+    }
+    return {title: r.album, more: "", sub: r.artist, coverFolder: r.folder, totalTracks: r.tracks, extras: []};
+  }
+  if (parsed.length > 1) {
+    const totalTracks = parsed.reduce((sum, r) => sum + r.tracks, 0);
+    return {
+      title: parsed[0].album,
+      more: `+ ${parsed.length - 1} more`,
+      sub: `${totalTracks} track${totalTracks === 1 ? "" : "s"} across ${parsed.length} albums`,
+      coverFolder: parsed[0].folder,
+      totalTracks,
+      extras: parsed,
+    };
+  }
+  return {title: fallbackTitle, more: "", sub: fallbackSub, coverFolder: "", totalTracks: 0, extras: []};
+}
+
+function thumbHtml(cls, coverFolder) {
+  if (cls === "done" && coverFolder) {
+    return `<div class="thumb"><img class="cover" loading="lazy" alt="" src="${API}library/cover?album=${encodeURIComponent(coverFolder)}"></div>`;
+  }
+  return `<div class="thumb"><div class="record${cls === "busy" ? " spin" : ""}" aria-hidden="true"></div></div>`;
+}
+
+function metaRow(statusTone, statusText, parts, ts) {
+  const chunks = [`<span class="item-status ${statusTone}"><span class="dot" aria-hidden="true"></span>${esc(statusText)}</span>`];
+  for (const p of parts) {
+    if (p) chunks.push(`<span class="sep" aria-hidden="true">·</span><span>${esc(p)}</span>`);
+  }
+  if (ts) {
+    chunks.push(`<span class="sep" aria-hidden="true">·</span><time title="${esc(fullTime(ts))}">${esc(relTime(ts))}</time>`);
+  }
+  return `<div class="item-meta">${chunks.join("")}</div>`;
+}
+
 function describe(d) {
   const l = local[d.id]; const sent = l ? l.sent : d.received;
-  const pct = Math.min(100, Math.round(100 * sent / d.size));
+  const pct = d.size ? Math.min(100, Math.round(100 * sent / d.size)) : 0;
   const paused = d.status === "uploading" && !l && state.now - d.touched > 20;
-  if (paused) return {cls: "idle", text: `Paused at ${size(sent)} of ${size(d.size)}. Drop the same folder or zip again to continue.`, bar: pct, cancel: "Cancel"};
+  if (paused) return {cls: "idle", tone: "", status: `Paused (${size(sent)} / ${size(d.size)})`, note: "Drop the same folder or zip again to continue.", bar: pct, cancel: "Cancel", ghost: false};
   switch (d.status) {
-    case "uploading": return {cls: "busy", text: `Uploading ${size(sent)} of ${size(d.size)}`, bar: pct};
-    case "queued": return {cls: "busy", text: `Uploaded. Waiting ${state.batch_quiet_s} seconds in case more drops arrive.`, bar: -1, cancel: "Cancel"};
-    case "processing": return {cls: "busy", text: "Renaming and filing into your library", bar: -1};
-    case "scanning": return {cls: "busy", text: "Updating the library", bar: -1};
-    case "done": return {cls: "done", text: d.error ? `Added. ${d.error}` : `Added ${size(d.size)}`, ok: !d.error};
-    case "error": return {cls: "failed", text: d.error ? d.error[0].toUpperCase() + d.error.slice(1) : "Import failed", bad: true, cancel: "Dismiss"};
-    default: return {cls: "idle", text: d.status};
+    case "uploading": return {cls: "busy", tone: "live", status: `Uploading ${size(sent)} of ${size(d.size)}`, bar: pct};
+    case "queued": return {cls: "busy", tone: "live", status: `Uploaded · waiting ${state.batch_quiet_s}s for more drops`, bar: -1, cancel: "Cancel", ghost: false};
+    case "processing": return {cls: "busy", tone: "live", status: "Reading tags and filing into library", bar: -1};
+    case "scanning": return {cls: "busy", tone: "live", status: "Updating Navidrome", bar: -1};
+    case "done": return {cls: "done", tone: d.error ? "warn" : "ok", status: "Added", note: d.error || "", noteTone: "warn", cancel: "Dismiss", ghost: true};
+    case "error": return {cls: "failed", tone: "bad", status: "Failed", note: d.error ? d.error[0].toUpperCase() + d.error.slice(1) : "Import failed", noteTone: "bad", cancel: "Dismiss", ghost: true};
+    default: return {cls: "idle", tone: "", status: d.status};
   }
+}
+
+function renderDrop(d) {
+  const s = describe(d);
+  const info = headingFromReleases(d.releases, d.name, "");
+  const bar = s.bar === undefined ? "" : s.bar < 0 ? `<div class="bar indeterminate"><i></i></div>` : `<div class="bar"><i style="width:${s.bar}%"></i></div>`;
+  const parts = [];
+  if (info.totalTracks && info.extras.length <= 1) parts.push(`${info.totalTracks} track${info.totalTracks === 1 ? "" : "s"}`);
+  if (d.size && s.cls !== "busy") parts.push(size(d.size));
+  parts.push("Upload");
+  const extras = info.extras.length > 1
+    ? `<ul class="albums">${info.extras.map(r => `<li><strong>${esc(r.album)}</strong>${r.artist ? ` — ${esc(r.artist)}` : ""} · ${esc(r.tracks)} track${r.tracks === 1 ? "" : "s"}</li>`).join("")}</ul>`
+    : "";
+  const note = s.note ? `<div class="item-note${s.noteTone ? " " + s.noteTone : ""}">${esc(s.note)}</div>` : "";
+  const act = s.cancel
+    ? `<button class="btn${s.ghost ? " ghost" : ""}" data-cancel="${esc(d.id)}">${esc(s.cancel)}</button>`
+    : "";
+  return `<li class="item ${s.cls}">${thumbHtml(s.cls, info.coverFolder)}
+    <div class="item-body">
+      <div class="item-title">${esc(info.title)}${info.more ? `<span class="more">${esc(info.more)}</span>` : ""}</div>
+      ${info.sub ? `<div class="item-sub">${esc(info.sub)}</div>` : ""}
+      ${metaRow(s.tone, s.status, parts, d.finished || d.created)}
+      ${note}${bar}${extras}
+    </div>
+    <div class="item-act">${act}</div></li>`;
+}
+
+function renderJob(j) {
+  const s = jobStatus(j);
+  let fallbackTitle = urlFallbackTitle(j);
+  let fallbackSub = urlShort(j.source_url);
+  if (j.title) {
+    const sep = j.title.indexOf(" — ");
+    if (sep > 0) {
+      fallbackTitle = j.title.slice(sep + 3).trim() || j.title;
+      fallbackSub = j.title.slice(0, sep).trim();
+    } else {
+      fallbackTitle = j.title;
+    }
+  }
+  const info = headingFromReleases(j.releases, fallbackTitle, fallbackSub);
+  const bar = s.bar === undefined ? "" : s.bar < 0 ? `<div class="bar indeterminate"><i></i></div>` : `<div class="bar"><i style="width:${s.bar}%"></i></div>`;
+  const parts = [];
+  if (info.totalTracks && info.extras.length <= 1) parts.push(`${info.totalTracks} track${info.totalTracks === 1 ? "" : "s"}`);
+  const sz = Number(j.bytes_done) || Number(j.bytes_total) || 0;
+  if (sz > 0 && s.cls === "done") parts.push(size(sz));
+  parts.push(serviceLabel(j));
+  const extras = info.extras.length > 1
+    ? `<ul class="albums">${info.extras.map(r => `<li><strong>${esc(r.album)}</strong>${r.artist ? ` — ${esc(r.artist)}` : ""} · ${esc(r.tracks)} track${r.tracks === 1 ? "" : "s"}</li>`).join("")}</ul>`
+    : "";
+  const note = s.note ? `<div class="item-note${s.noteTone ? " " + s.noteTone : ""}">${esc(s.note)}</div>` : "";
+  const act = j.canceling
+    ? `<button class="btn" disabled>Canceling…</button>`
+    : j.cancellable
+      ? `<button class="btn" data-jcancel="${esc(j.id)}">Cancel</button>`
+      : TERMINAL_JOB.has(j.status)
+        ? `<button class="btn ghost" data-jdismiss="${esc(j.id)}">Dismiss</button>`
+        : "";
+  return `<li class="item ${s.cls}">${thumbHtml(s.cls, info.coverFolder)}
+    <div class="item-body">
+      <div class="item-title">${esc(info.title)}${info.more ? `<span class="more">${esc(info.more)}</span>` : ""}</div>
+      ${info.sub ? `<div class="item-sub" title="${esc(info.sub)}">${esc(info.sub)}</div>` : ""}
+      ${metaRow(s.tone, s.status, parts, j.created_at)}
+      ${note}${bar}${extras}
+    </div>
+    <div class="item-act">${act}</div></li>`;
 }
 
 function render() {
   const rows = [];
-  for (const name of reading.values())
-    rows.push(`<li class="item busy"><div class="record spin" aria-hidden="true"></div><div><div class="title">${esc(name)}</div>
-      <div class="state">Reading files</div><div class="bar indeterminate"><i></i></div></div><span></span></li>`);
-  for (const d of (state.drops || [])) {
-    const s = describe(d);
-    const bar = s.bar === undefined ? "" : s.bar < 0 ? `<div class="bar indeterminate"><i></i></div>` : `<div class="bar"><i style="width:${s.bar}%"></i></div>`;
-    const albums = (d.releases || []).length ? `<ul class="albums">${d.releases.map(r => `<li>${esc(r.folder)}<small>${esc(r.tracks)} track${r.tracks === 1 ? "" : "s"}</small></li>`).join("")}</ul>` : "";
-    rows.push(`<li class="item ${s.cls}"><div class="record${s.cls === "busy" ? " spin" : ""}" aria-hidden="true"></div>
-      <div><div class="title">${esc(d.name)}</div><div class="state${s.ok ? " ok" : ""}${s.bad ? " bad" : ""}">${esc(s.text)}</div>${bar}${albums}</div>
-      ${s.cancel ? `<button class="btn" data-cancel="${esc(d.id)}">${esc(s.cancel)}</button>` : "<span></span>"}</li>`);
+  for (const name of reading.values()) {
+    rows.push(`<li class="item busy">${thumbHtml("busy", "")}
+      <div class="item-body">
+        <div class="item-title">${esc(name)}</div>
+        ${metaRow("live", "Reading files", ["Upload"], 0)}
+        <div class="bar indeterminate"><i></i></div>
+      </div>
+      <div class="item-act"></div></li>`);
   }
-  for (const j of (state.jobs || [])) {
-    const s = jobStatus(j);
-    const bar = s.bar === undefined ? "" : s.bar < 0 ? `<div class="bar indeterminate"><i></i></div>` : `<div class="bar"><i style="width:${s.bar}%"></i></div>`;
-    const albums = (j.releases || []).length ? `<ul class="albums">${j.releases.map(r => `<li>${esc(r.folder)}<small>${esc(r.tracks)} track${r.tracks === 1 ? "" : "s"}</small></li>`).join("")}</ul>` : "";
-    const badge = j.kind ? `<span class="badge">${esc(j.kind)}</span>` : "";
-    const heading = j.title || j.source_url;
-    const action = j.canceling
-      ? `<button class="btn" disabled>Canceling…</button>`
-      : j.cancellable
-        ? `<button class="btn" data-jcancel="${esc(j.id)}">Cancel</button>`
-        : TERMINAL_JOB.has(j.status)
-          ? `<button class="btn" data-jdismiss="${esc(j.id)}">Dismiss</button>`
-          : "<span></span>";
-    rows.push(`<li class="item ${s.cls}"><div class="record${s.cls === "busy" ? " spin" : ""}" aria-hidden="true"></div>
-      <div><div class="title">${esc(heading)}${badge}</div><div class="state${s.ok ? " ok" : ""}${s.bad ? " bad" : ""}">${esc(s.text)}</div>${bar}${albums}</div>
-      ${action}</li>`);
+  // Unified chronological feed: newest imports (upload or link) always appear at the top.
+  const entries = [
+    ...(state.drops || []).map(d => ({kind: "drop", ts: Number(d.created) || 0, item: d})),
+    ...(state.jobs || []).map(j => ({kind: "job", ts: Number(j.created_at) || 0, item: j})),
+  ];
+  entries.sort((a, b) => b.ts - a.ts);
+  for (const e of entries) {
+    rows.push(e.kind === "drop" ? renderDrop(e.item) : renderJob(e.item));
   }
-  $("list").innerHTML = rows.join("") || `<li class="empty">Nothing yet. Albums you add show up here.</li>`;
+  const total = entries.length + reading.size;
+  if ($("qcount")) $("qcount").textContent = total ? `${total}` : "";
+  $("list").innerHTML = rows.join("") || `<li class="empty">Nothing yet. Drop files or paste a link above and it will show up here.</li>`;
   const busy = reading.size > 0 || Object.keys(local).length > 0;
   drop.classList.toggle("busy", busy);
   $("bigrec").classList.toggle("spin", busy);
   $("dropHint").textContent = busy ? "Working on it. You can drop more while you wait." : "Several at once is fine. They're added together.";
 }
+
+// Gracefully swap missing/deleted album covers back to the vinyl record icon.
+$("list").addEventListener("error", e => {
+  if (e.target && e.target.tagName === "IMG" && e.target.classList.contains("cover")) {
+    const rec = document.createElement("div");
+    rec.className = "record";
+    rec.setAttribute("aria-hidden", "true");
+    e.target.replaceWith(rec);
+  }
+}, true);
 
 $("list").onclick = async e => {
   const jid = e.target.dataset && e.target.dataset.jcancel;
@@ -525,34 +748,34 @@ function jobStatus(j) {
   const totalBytes = Number(j.bytes_total) || 0;
   const doneBytes = Number(j.bytes_done) || 0;
   switch (j.status) {
-    case "queued": return {cls: "busy", text: "Queued", bar: -1};
-    case "validating": return {cls: "busy", text: "Checking the link", bar: -1};
+    case "queued": return {cls: "busy", tone: "live", status: "Queued", bar: -1};
+    case "validating": return {cls: "busy", tone: "live", status: "Checking link", bar: -1};
     case "downloading":
       if (j.kind === "streaming") {
         if (j.files_total > 1) {
           const fpct = Math.min(100, Math.max(0, Math.round(100 * (j.files_done || 0) / j.files_total)));
-          return {cls: "busy", text: j.detail || `Downloading ${j.files_done} of ${j.files_total} tracks`, bar: fpct};
+          return {cls: "busy", tone: "live", status: j.detail || `Downloading ${j.files_done} of ${j.files_total} tracks`, bar: fpct};
         }
         const pct = totalBytes > 0 ? Math.min(100, Math.max(0, Math.round(100 * doneBytes / totalBytes))) : -1;
         const label = totalBytes > 0
           ? `Downloading ${size(doneBytes)} of ${size(totalBytes)}`
-          : (j.detail || "Downloading from streaming service");
-        return {cls: "busy", text: label, bar: pct};
+          : (j.detail || "Ripping audio");
+        return {cls: "busy", tone: "live", status: label, bar: pct};
       }
       if (j.files_total > 0) {
         const fpct = Math.min(100, Math.max(0, Math.round(100 * (j.files_done || 0) / j.files_total)));
-        return {cls: "busy", text: `Downloading ${j.files_done} of ${j.files_total} files`, bar: fpct};
+        return {cls: "busy", tone: "live", status: `Downloading ${j.files_done} of ${j.files_total} files`, bar: fpct};
       }
-      return {cls: "busy", text: totalBytes > 0 ? `Downloading ${size(doneBytes)} of ${size(totalBytes)}` : "Downloading",
+      return {cls: "busy", tone: "live", status: totalBytes > 0 ? `Downloading ${size(doneBytes)} of ${size(totalBytes)}` : "Downloading",
               bar: totalBytes > 0 ? Math.min(100, Math.max(0, Math.round(100 * doneBytes / totalBytes))) : -1};
-    case "extracting": return {cls: "busy", text: "Unpacking", bar: -1};
-    case "scanning": return {cls: "busy", text: "Reading the tags", bar: -1};
-    case "organizing": return {cls: "busy", text: "Filing into your library", bar: -1};
-    case "rescanning": return {cls: "busy", text: "Updating the library", bar: -1};
-    case "done": return {cls: "done", text: j.error ? `Added. ${j.error}` : "Added", ok: !j.error};
-    case "canceled": return {cls: "failed", text: "Canceled", bad: true};
-    case "failed": return {cls: "failed", text: j.error || "Import failed", bad: true};
-    default: return {cls: "idle", text: j.status};
+    case "extracting": return {cls: "busy", tone: "live", status: "Unpacking archive", bar: -1};
+    case "scanning": return {cls: "busy", tone: "live", status: "Reading tags", bar: -1};
+    case "organizing": return {cls: "busy", tone: "live", status: "Filing into library", bar: -1};
+    case "rescanning": return {cls: "busy", tone: "live", status: "Updating Navidrome", bar: -1};
+    case "done": return {cls: "done", tone: j.error ? "warn" : "ok", status: "Added", note: j.error || "", noteTone: "warn"};
+    case "canceled": return {cls: "failed", tone: "bad", status: "Canceled"};
+    case "failed": return {cls: "failed", tone: "bad", status: "Failed", note: j.error || "Import failed", noteTone: "bad"};
+    default: return {cls: "idle", tone: "", status: j.status};
   }
 }
 

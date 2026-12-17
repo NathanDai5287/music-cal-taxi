@@ -34,11 +34,16 @@ def ingest(
 
     rows = []
     for r, meta in zip(releases, metas):
+        first = r.tracks[0] if r.tracks else None
+        album = (first.album if first else "") or meta.get("album") or r.folder
+        artist = (first.album_artist if first else "") or meta.get("artist") or ""
         rows.append({
             "folder": r.folder,
             "tracks": len(r.tracks),
-            "title": meta.get("album") or r.folder,
-            "artist": meta.get("artist") or "",
+            "album": album,
+            "title": album,
+            "artist": artist,
+            "track_title": first.title if len(r.tracks) == 1 and first else "",
             "isrc": meta.get("isrc") or "",
         })
     return rows

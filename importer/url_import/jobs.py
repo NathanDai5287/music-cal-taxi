@@ -48,6 +48,7 @@ class Job:
     mode: str = "auto"
     status: str = "queued"
     kind: str | None = None
+    service: str | None = None
     title: str | None = None
     detail: str | None = None
     error: str | None = None
@@ -89,6 +90,7 @@ class Job:
             "title": self.title,
             "detail": self.detail,
             "kind": self.kind,
+            "service": self.service,
             "bytes_done": self.bytes_done,
             "bytes_total": self.bytes_total,
             "files_done": self.files_done,
@@ -226,8 +228,11 @@ class Store:
                     creds={},
                     status=row["status"],
                     kind=row.get("kind"),
+                    service=row.get("service"),
                     title=row.get("title"),
                     error=row.get("error"),
+                    bytes_done=int(row.get("bytes_done") or 0),
+                    bytes_total=int(row.get("bytes_total") or 0),
                     releases=row.get("releases", []),
                     created=row.get("created_at", 0),
                     updated=row.get("updated_at", 0),
@@ -369,7 +374,8 @@ async def _run_direct(env: Env, store: Store, job: Job, work: str, raw_url: str)
 
 
 async def _run_streaming(env: Env, store: Store, job: Job, work: str, raw_url: str) -> str | None:
-    job._emit(kind="streaming", status="downloading", files_total=1, detail="Starting ripper")
+    svc = streaming.match(raw_url)
+    job._emit(kind="streaming", service=svc, status="downloading", files_total=1, detail="Starting ripper")
     store.save()
 
     def _on_rip_progress(st: dict) -> None:
@@ -414,7 +420,14 @@ async def _run_streaming(env: Env, store: Store, job: Job, work: str, raw_url: s
             raise ValueError("the ripper returned an invalid file path")
         valid_files.append(real_file)
 
-    job._emit(files_done=len(valid_files), files_total=max(job.files_total, len(valid_files)), detail=None)
+    total_sz = sum(os.path.getsize(f) for f in valid_files)
+    job._emit(
+        files_done=len(valid_files),
+        files_total=max(job.files_total, len(valid_files)),
+        bytes_done=max(job.bytes_done, total_sz),
+        bytes_total=max(job.bytes_total, total_sz),
+        detail=None,
+    )
     extracted_any = False
     for real_file in valid_files:
         _check_cancel(job)
