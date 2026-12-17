@@ -32,6 +32,7 @@ const MAX_FILE_BYTES = Number(process.env.IMPORTER_MAX_FILE_BYTES || 5 * 1024 **
 const DOWNLOAD_TIMEOUT_MS = Number(process.env.RIPPER_DOWNLOAD_TIMEOUT_MS || 20 * 60 * 1000);
 const JOB_TTL_MS = 60 * 60 * 1000;
 const MAX_ALBUM_TRACKS = 100;
+const FALLBACK_CONCURRENCY = Math.max(1, Math.min(6, Number(process.env.RIPPER_FALLBACK_CONCURRENCY || 4)));
 const CHANNEL = process.env.RIPPER_CHANNEL || (fs.existsSync(systemChrome()) ? 'chrome' : '');
 
 const TERMINAL = new Set(['done', 'error', 'canceled']);
@@ -325,6 +326,31 @@ function enqueueRip(fn) {
   return next;
 }
 
+// Serialize only the brief page-submit + Turnstile click phase across parallel
+// track workers so tabs never fight over window focus while ripping/downloading
+// runs concurrently.
+let submitChain = Promise.resolve();
+function withSubmitLock(fn) {
+  const prev = submitChain;
+  let release;
+  submitChain = new Promise((r) => { release = r; });
+  return prev.then(fn).finally(() => release());
+}
+
+export async function runPool(items, concurrency, worker) {
+  const limit = Math.max(1, Math.min(concurrency, items.length || 1));
+  let cursor = 0;
+  const results = new Array(items.length);
+  await Promise.all(Array.from({ length: limit }, async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= items.length) return;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }));
+  return results;
+}
+
 function finish(job, status, extra = {}) {
   if (TERMINAL.has(job.status)) return;
   job.status = status;
@@ -425,7 +451,7 @@ export async function streamToFile(fileUrl, outDir, job, opts = {}) {
 async function extractAlbumTracks(ctx, albumUrl, job) {
   const bail = () => job.aborted;
   const page = await ctx.newPage();
-  job.page = page;
+  job.pages.add(page);
   try {
     if (bail()) return [];
     await page.goto(albumUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -477,22 +503,19 @@ async function extractAlbumTracks(ctx, albumUrl, job) {
     console.warn(`[riper] could not extract album tracklist for ${albumUrl}:`, e && e.message || e);
     return [];
   } finally {
+    job.pages.delete(page);
     await page.close().catch(() => {});
-    job.page = null;
   }
 }
 
-async function ripSingle(ctx, id, job, targetUrl, destDir, labelPrefix = '') {
+async function ripSingle(ctx, id, job, targetUrl, destDir, { parallel = false } = {}) {
   const bail = () => job.aborted;
   if (bail()) throw new Error('canceled');
 
+  let fileUrl = null;
+  let meta = { name: '', artist: '', service: job.service };
   const page = await ctx.newPage();
-  job.page = page;
-  if (bail()) {
-    await page.close().catch(() => {});
-    job.page = null;
-    throw new Error('canceled');
-  }
+  job.pages.add(page);
 
   let jobId = null;
   let apiError = null;
@@ -512,30 +535,40 @@ async function ripSingle(ctx, id, job, targetUrl, destDir, labelPrefix = '') {
   });
 
   try {
-    job.detail = `${labelPrefix}Opening ripper page`;
-    await page.goto(SITE, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    if (bail()) throw new Error('canceled');
-
-    await page.waitForSelector('#dl-input', { timeout: 30000 });
-    if (bail()) throw new Error('canceled');
-
-    await page.waitForFunction(() => Boolean(window.turnstile), null, { timeout: 25000 }).catch(() => {});
-    if (bail()) throw new Error('canceled');
-
-    job.detail = `${labelPrefix}Submitting link`;
-    await page.fill('#dl-input', targetUrl);
-    await page.uncheck('#external').catch(() => {});   // serve the file directly, no third-party host
-    await page.click('#dl-button');
-
-    for (let i = 0; i < 90 && !jobId && !apiError; i++) {
-      await sleep(1000);
+    // Only the submit + Turnstile step needs exclusive focus; serialize just this phase.
+    await withSubmitLock(async () => {
       if (bail()) throw new Error('canceled');
-      if (i === 12 || i === 24 || i === 40) await nudgeBotCheck(page);
-    }
-    if (apiError) throw new Error(apiError);
-    if (!jobId) throw new Error("could not start the download (the site's bot check did not clear)");
-    if (!JOB_ID_RE.test(jobId)) throw new Error('received invalid download job id from ripper site');
+      if (!parallel) job.detail = 'Opening ripper page';
+      await page.bringToFront().catch(() => {});
+      await page.goto(SITE, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      if (bail()) throw new Error('canceled');
 
+      await page.waitForSelector('#dl-input', { timeout: 30000 });
+      if (bail()) throw new Error('canceled');
+
+      await page.waitForFunction(() => Boolean(window.turnstile), null, { timeout: 25000 }).catch(() => {});
+      if (bail()) throw new Error('canceled');
+
+      if (!parallel) job.detail = 'Submitting link';
+      await page.bringToFront().catch(() => {});
+      await page.fill('#dl-input', targetUrl);
+      await page.uncheck('#external').catch(() => {});   // serve the file directly, no third-party host
+      await page.click('#dl-button');
+
+      for (let i = 0; i < 90 && !jobId && !apiError; i++) {
+        await sleep(1000);
+        if (bail()) throw new Error('canceled');
+        if (i === 12 || i === 24 || i === 40) {
+          await page.bringToFront().catch(() => {});
+          await nudgeBotCheck(page);
+        }
+      }
+      if (apiError) throw new Error(apiError);
+      if (!jobId) throw new Error("could not start the download (the site's bot check did not clear)");
+      if (!JOB_ID_RE.test(jobId)) throw new Error('received invalid download job id from ripper site');
+    });
+
+    // Polling runs concurrently across workers without holding submitLock.
     let done = null;
     let pollErrs = 0;
     let kickbacks = 0;
@@ -555,30 +588,35 @@ async function ripSingle(ctx, id, job, targetUrl, destDir, labelPrefix = '') {
         continue;
       }
       if (done) {
-        if (!labelPrefix) {
+        if (!parallel) {
           if (done.current?.name) job.name = done.current.name;
           if (done.current?.artist) job.artist = done.current.artist;
+          if (typeof done.percent === 'number' && Number.isFinite(done.percent)) {
+            const pct = Math.round(done.percent);
+            const base = done.friendlyStatus || 'Ripping';
+            job.detail = `${String(base).slice(0, 90)} (${pct}%)`;
+          } else if (done.friendlyStatus) {
+            job.detail = String(done.friendlyStatus).slice(0, 100);
+          }
         }
         if (done.service) job.service = done.service;
-        if (typeof done.percent === 'number' && Number.isFinite(done.percent)) {
-          const pct = Math.round(done.percent);
-          const base = done.friendlyStatus || 'Ripping';
-          job.detail = `${labelPrefix}${String(base).slice(0, 90)} (${pct}%)`;
-        } else if (done.friendlyStatus) {
-          job.detail = `${labelPrefix}${String(done.friendlyStatus).slice(0, 100)}`;
-        }
         if (done.status === 'done') break;
         if (done.status === 'error') {
           if (done.kickback === true && kickbacks < 3) {
             kickbacks += 1;
             console.log(`[riper] job ${id} got kickback #${kickbacks}, waiting for restarted id`);
-            job.detail = `${labelPrefix}Server requested retry, restarting…`;
+            if (!parallel) job.detail = 'Server requested retry, restarting…';
             apiError = null;
-            for (let w = 0; w < 60 && jobId === currentId && !apiError; w++) {
-              await sleep(1000);
-              if (bail()) throw new Error('canceled');
-              if (w === 12 || w === 24) await nudgeBotCheck(page);
-            }
+            await withSubmitLock(async () => {
+              for (let w = 0; w < 60 && jobId === currentId && !apiError; w++) {
+                await sleep(1000);
+                if (bail()) throw new Error('canceled');
+                if (w === 12 || w === 24) {
+                  await page.bringToFront().catch(() => {});
+                  await nudgeBotCheck(page);
+                }
+              }
+            });
             if (apiError) throw new Error(apiError);
             if (jobId !== currentId) {
               done = null;
@@ -600,24 +638,29 @@ async function ripSingle(ctx, id, job, targetUrl, destDir, labelPrefix = '') {
       throw new Error('the ripper finished without a download link');
     }
 
-    job.detail = `${labelPrefix}Downloading file`;
-    const fileUrl = new URL(done.url, SITE).href;
-    if (bail()) throw new Error('canceled');
-    const file = await streamToFile(fileUrl, destDir, job);
-    if (bail()) {
-      fs.rmSync(file, { force: true });
-      throw new Error('canceled');
-    }
-    return {
-      file,
+    fileUrl = new URL(done.url, SITE).href;
+    meta = {
       name: done.current?.name || '',
       artist: done.current?.artist || '',
       service: done.service || job.service,
     };
   } finally {
+    // Close the browser tab BEFORE streaming the file so downloads don't hold Chromium memory.
+    job.pages.delete(page);
     await page.close().catch(() => {});
-    job.page = null;
   }
+
+  if (bail()) throw new Error('canceled');
+  if (!parallel) job.detail = 'Downloading file';
+  const dlTarget = parallel
+    ? { get aborted() { return job.aborted; }, ac: job.ac, bytesDone: 0, bytesTotal: 0 }
+    : job;
+  const file = await streamToFile(fileUrl, destDir, dlTarget);
+  if (bail()) {
+    fs.rmSync(file, { force: true });
+    throw new Error('canceled');
+  }
+  return { file, ...meta };
 }
 
 async function runRip(id, job, url, outDir) {
@@ -650,36 +693,43 @@ async function runRip(id, job, url, outDir) {
         throw albumErr;
       }
 
-      console.log(`[riper] job ${id} fallback found ${tracks.length} tracks; ripping individually`);
+      const concurrency = Math.min(FALLBACK_CONCURRENCY, tracks.length);
+      console.log(`[riper] job ${id} fallback found ${tracks.length} tracks; ripping ${concurrency} at a time`);
       job.filesTotal = tracks.length;
       job.filesDone = 0;
+      let inFlight = 0;
+      const updateDetail = () => {
+        job.detail = `Ripping tracks (${job.filesDone}/${tracks.length} done${inFlight > 0 ? `, ${inFlight} active` : ''})`;
+      };
+      updateDetail();
 
-      const succeeded = [];
-      const failed = [];
-      for (let i = 0; i < tracks.length; i++) {
-        if (bail()) return finish(job, 'canceled');
-        const track = tracks[i];
-        const prefix = `Track ${i + 1}/${tracks.length}: `;
+      const outcomes = await runPool(tracks, concurrency, async (track, i) => {
+        if (bail()) return { ok: false, canceled: true };
         const subDir = path.join(outDir, `track_${String(i + 1).padStart(3, '0')}`);
         fs.mkdirSync(subDir, { recursive: true });
-        job.bytesDone = 0;
-        job.bytesTotal = 0;
-        job.detail = `${prefix}${track.title || 'starting…'}`;
+        inFlight += 1;
+        updateDetail();
         try {
-          const res = await ripSingle(ctx, id, job, track.url, subDir, prefix);
-          succeeded.push(res.file);
+          const res = await ripSingle(ctx, id, job, track.url, subDir, { parallel: true });
           if (!job.artist && res.artist) job.artist = res.artist;
+          return { ok: true, file: res.file };
         } catch (trackErr) {
-          if (bail()) return finish(job, 'canceled');
+          if (bail()) return { ok: false, canceled: true };
           const label = track.title || `Track ${i + 1}`;
           console.warn(`[riper] job ${id} track ${i + 1}/${tracks.length} (${label}) failed: ${trackErr.message}`);
-          failed.push(label);
+          return { ok: false, label };
+        } finally {
+          inFlight -= 1;
+          if (!bail()) {
+            job.filesDone += 1;
+            updateDetail();
+          }
         }
-        job.filesDone = i + 1;
-        if (i + 1 < tracks.length && !bail()) await sleep(2000);
-      }
+      });
 
       if (bail()) return finish(job, 'canceled');
+      const succeeded = outcomes.filter((o) => o && o.ok).map((o) => o.file);
+      const failed = outcomes.filter((o) => o && !o.ok && !o.canceled).map((o) => o.label);
       if (!succeeded.length) {
         throw new Error(`album rip and all ${tracks.length} track retries failed (${albumErr.message})`);
       }
@@ -782,7 +832,7 @@ export function createServer(opts = {}) {
         const id = crypto.randomBytes(12).toString('hex');
         const job = {
           id, url, outDir: safeDir, status: 'running', aborted: false,
-          page: null, ac: new AbortController(), detail: 'Queued',
+          pages: new Set(), ac: new AbortController(), detail: 'Queued',
           bytesDone: 0, bytesTotal: 0, filesDone: 0, filesTotal: 0,
           files: null, warning: null, finishedAt: null,
         };
@@ -800,7 +850,8 @@ export function createServer(opts = {}) {
         if (req.method === 'DELETE') {
           job.aborted = true;
           job.ac.abort();
-          if (job.page) await job.page.close().catch(() => {});
+          await Promise.all([...job.pages].map((p) => p.close().catch(() => {})));
+          job.pages.clear();
           finish(job, 'canceled');
           return send(200, { status: job.status });
         }

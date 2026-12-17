@@ -27,7 +27,7 @@ def ingest(
 
     # Read metadata BEFORE organize.apply() moves source files out of workdir.
     metas = [metadata.read(r.tracks[0].src) if r.tracks else {} for r in releases]
-    moves = organize.plan(releases)
+    moves = organize.plan(releases, library=library)
     if on_stage:
         on_stage("organizing")
     organize.apply(moves, library)

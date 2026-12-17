@@ -417,7 +417,7 @@ def import_drop(d: dict) -> list[dict]:
         releases = organize.scan(work)
         if not releases:
             raise ValueError("no audio files found in this drop")
-        moves = organize.plan(releases)
+        moves = organize.plan(releases, library=LIBRARY)
         organize.apply(moves, LIBRARY)
         return [{"folder": r.folder, "tracks": len(r.tracks)} for r in releases]
     finally:

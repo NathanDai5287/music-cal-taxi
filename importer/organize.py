@@ -178,11 +178,33 @@ def scan(root: str) -> list[Release]:
     return out
 
 
-def plan(releases: list[Release]) -> list[Move]:
+_MULTI_DISC_FILE = re.compile(r"^\d+-\d+\.\s")
+
+
+def _existing_is_multidisc(library: str | None, folder: str) -> bool:
+    if not library:
+        return False
+    album_dir = os.path.join(library, folder)
+    if not os.path.isdir(album_dir):
+        return False
+    try:
+        return any(
+            _MULTI_DISC_FILE.match(f) and os.path.splitext(f)[1].lower() in AUDIO_EXT
+            for f in os.listdir(album_dir)
+        )
+    except OSError:
+        return False
+
+
+def plan(releases: list[Release], library: str | None = None) -> list[Move]:
     moves: list[Move] = []
     for rel in releases:
         discs = {t.disc for t in rel.tracks if t.disc}
-        multi = len(discs) > 1 or any(t.disc_total > 1 or t.disc > 1 for t in rel.tracks)
+        multi = (
+            len(discs) > 1
+            or any(t.disc_total > 1 or t.disc > 1 for t in rel.tracks)
+            or _existing_is_multidisc(library, rel.folder)
+        )
         used: set[str] = set()
         for t in sorted(rel.tracks, key=lambda t: (t.disc, t.track, t.title.lower())):
             ext = os.path.splitext(t.src)[1].lower()
@@ -213,11 +235,39 @@ def _same_file(a: str, b: str) -> bool:
         return False
 
 
+def _cleanup_alt_siblings(dest: str, planned_dests: set[str]) -> None:
+    """Keep re-imports idempotent across format upgrades (e.g. .mp3 -> .flac or cover.png -> cover.jpg)."""
+    parent = os.path.dirname(dest)
+    base = os.path.basename(dest)
+    stem, ext = os.path.splitext(base)
+    ext_l = ext.lower()
+    if ext_l in AUDIO_EXT:
+        siblings = AUDIO_EXT
+    elif stem.lower() == "cover" and ext_l in IMAGE_EXT:
+        siblings = IMAGE_EXT
+    else:
+        return
+    try:
+        entries = os.listdir(parent)
+    except OSError:
+        return
+    for entry in entries:
+        e_stem, e_ext = os.path.splitext(entry)
+        if e_stem.lower() == stem.lower() and e_ext.lower() != ext_l and e_ext.lower() in siblings:
+            cand = os.path.join(parent, entry)
+            if os.path.normcase(os.path.abspath(cand)) not in planned_dests and not os.path.islink(cand):
+                try:
+                    os.remove(cand)
+                except OSError:
+                    pass
+
+
 def apply(moves: list[Move], library: str, dry_run: bool = False) -> list[str]:
     """Move files into the library. An existing file at the destination is
     replaced atomically once the staged copy is complete. Returns dest paths."""
     done = []
     remaining: dict[str, int] = {}
+    planned_dests = {os.path.normcase(os.path.abspath(os.path.join(library, m.dest))) for m in moves}
     for m in moves:  # a cover can serve several releases: copy until its last use
         remaining[m.src] = remaining.get(m.src, 0) + 1
     for m in moves:
@@ -254,6 +304,7 @@ def apply(moves: list[Move], library: str, dry_run: bool = False) -> list[str]:
             except OSError:
                 pass
             raise
+        _cleanup_alt_siblings(dest, planned_dests)
         done.append(m.dest)
     return done
 

@@ -42,7 +42,13 @@ from url_import import (
 )
 
 
-def _fake_flac_bytes(title: str = "Song", artist: str = "Artist", album: str = "Album") -> bytes:
+def _fake_flac_bytes(
+    title: str = "Song",
+    artist: str = "Artist",
+    album: str = "Album",
+    track: str = "1",
+    disc: str = "",
+) -> bytes:
     """Minimal valid FLAC header (magic + STREAMINFO + VORBIS_COMMENT) readable by mutagen."""
     # STREAMINFO block (34 bytes): min/max blocksize, framesize, sample rate 44100, 2ch, 16bps, 44100 samples
     streaminfo = bytearray(34)
@@ -58,9 +64,11 @@ def _fake_flac_bytes(title: str = "Song", artist: str = "Artist", album: str = "
         f"ARTIST={artist}".encode(),
         f"ALBUMARTIST={artist}".encode(),
         f"ALBUM={album}".encode(),
-        b"TRACKNUMBER=1",
+        f"TRACKNUMBER={track}".encode(),
         b"ISRC=USRC17607839",
     ]
+    if disc:
+        comments.append(f"DISCNUMBER={disc}".encode())
     vc = bytearray()
     vc += len(vendor).to_bytes(4, "little") + vendor
     vc += len(comments).to_bytes(4, "little")
@@ -293,6 +301,63 @@ class TestOrganizeAndBridge(unittest.TestCase):
         self.assertEqual(rows[0]["artist"], "Frank Sinatra")
         self.assertEqual(rows[0]["isrc"], "USRC17607839")
         self.assertTrue(os.path.exists(os.path.join(lib, "Nothing But The Best - Frank Sinatra", "01. Fly Me.flac")))
+
+    def test_idempotent_reimport_incremental_add_format_upgrade_and_multidisc(self):
+        td = tempfile.mkdtemp(dir=_TMP)
+        lib = os.path.join(td, "lib")
+        os.makedirs(lib)
+
+        # 1. Initial album import with Track 1 (.flac) and cover.png
+        w1 = os.path.join(td, "w1")
+        os.makedirs(w1)
+        with open(os.path.join(w1, "t1.flac"), "wb") as f:
+            f.write(_fake_flac_bytes(title="Opening", artist="Artist", album="My Album", track="1"))
+        with open(os.path.join(w1, "cover.png"), "wb") as f:
+            f.write(b"pngdata")
+        organize_bridge.ingest(w1, lib)
+        album_dir = os.path.join(lib, "My Album - Artist")
+        self.assertEqual(sorted(os.listdir(album_dir)), ["01. Opening.flac", "cover.png"])
+
+        # 2. Re-import same Track 1 + add new Track 2 + cover.jpg -> idempotent (no dupes, old cover.png removed)
+        w2 = os.path.join(td, "w2")
+        os.makedirs(w2)
+        with open(os.path.join(w2, "t1.flac"), "wb") as f:
+            f.write(_fake_flac_bytes(title="Opening", artist="Artist", album="My Album", track="1"))
+        with open(os.path.join(w2, "t2.flac"), "wb") as f:
+            f.write(_fake_flac_bytes(title="Finale", artist="Artist", album="My Album", track="2"))
+        with open(os.path.join(w2, "cover.jpg"), "wb") as f:
+            f.write(b"jpgdata")
+        organize_bridge.ingest(w2, lib)
+        self.assertEqual(sorted(os.listdir(album_dir)), ["01. Opening.flac", "02. Finale.flac", "cover.jpg"])
+
+        # 3. Format upgrade: seed stale .mp3 of same track, then import .flac -> removes stale .mp3
+        with open(os.path.join(album_dir, "01. Opening.mp3"), "wb") as f:
+            f.write(b"old-mp3")
+        w3 = os.path.join(td, "w3")
+        os.makedirs(w3)
+        with open(os.path.join(w3, "t1.flac"), "wb") as f:
+            f.write(_fake_flac_bytes(title="Opening", artist="Artist", album="My Album", track="1"))
+        organize_bridge.ingest(w3, lib)
+        self.assertEqual(sorted(os.listdir(album_dir)), ["01. Opening.flac", "02. Finale.flac", "cover.jpg"])
+
+        # 4. Adding a single track (without disc_total) into an existing multi-disc album keeps D-NN naming
+        multi_dir = os.path.join(lib, "Double - Artist")
+        os.makedirs(multi_dir)
+        with open(os.path.join(multi_dir, "1-01. Part One.flac"), "wb") as f:
+            f.write(b"existing-d1")
+        with open(os.path.join(multi_dir, "2-01. Part Two.flac"), "wb") as f:
+            f.write(b"existing-d2")
+        w4 = os.path.join(td, "w4")
+        os.makedirs(w4)
+        with open(os.path.join(w4, "t1.flac"), "wb") as f:
+            f.write(_fake_flac_bytes(title="Part One", artist="Artist", album="Double", track="1", disc="1"))
+        with open(os.path.join(w4, "t2.flac"), "wb") as f:
+            f.write(_fake_flac_bytes(title="Bonus", artist="Artist", album="Double", track="2", disc="1"))
+        organize_bridge.ingest(w4, lib)
+        self.assertEqual(
+            sorted(os.listdir(multi_dir)),
+            ["1-01. Part One.flac", "1-02. Bonus.flac", "2-01. Part Two.flac"],
+        )
 
 
 class TestEndToEndAsync(unittest.IsolatedAsyncioTestCase):

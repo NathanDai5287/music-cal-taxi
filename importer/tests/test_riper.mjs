@@ -13,6 +13,7 @@ import {
   isPublicIp,
   normalizeTrackLinks,
   pickFilename,
+  runPool,
   streamToFile,
   validateOutDir,
 } from '../riper/server.js';
@@ -241,4 +242,19 @@ test('isAlbumUrl and normalizeTrackLinks identify album URLs and canonicalize tr
     { url: 'https://music.amazon.com/tracks/B01N3V7NW4', title: 'Another Day Of Sun' },
     { url: 'https://music.amazon.com/tracks/B01N3V7LN3', title: 'Someone In The Crowd' },
   ]);
+});
+
+test('runPool executes up to concurrency items in parallel and preserves result order', async () => {
+  let active = 0;
+  let peak = 0;
+  const items = [1, 2, 3, 4, 5, 6, 7, 8];
+  const results = await runPool(items, 4, async (n) => {
+    active += 1;
+    if (active > peak) peak = active;
+    await new Promise((r) => setTimeout(r, 25));
+    active -= 1;
+    return n * 10;
+  });
+  assert.equal(peak, 4);
+  assert.deepEqual(results, [10, 20, 30, 40, 50, 60, 70, 80]);
 });
